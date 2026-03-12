@@ -28,11 +28,6 @@ f_t(theta_t) - f_s(theta_s) = Delta f = grad(f)_theta_s dot Delta theta
 
 If the error is small, I should be able to solve for Delta theta (and thereby recover Delta vsini)
 
-## Instructions
-
-1. Please explore this using simulated data. We can start from the Pheonix model with solar parameters. 
-1. The first thing I would like to see is the spectral derivatives as a function of teff, logg, [Fe/H], vsini 
-
 ## Key references
 
 - Read the paper `papers/vsini_macro.pdf` (Lubin & Petigura 2025) for the detailed approach to deriving a vmac-numax relationship using KPF spectra.
@@ -40,6 +35,84 @@ If the error is small, I should be able to solve for Delta theta (and thereby re
 - Search the web for Brewer et al. (2016) for the traditional spectral fitting approach to vsini and vmac.
 - Search the web for Hirano et al. (2011) for the combined rotation+macroturbulence broadening kernel used in the synthetic spectra pipeline.
 
-## Prior work
+## Environment and setup
 
+- **Conda environment**: `spindoctor` defined in `environment.yml` (Python 3.11, numpy, scipy, matplotlib, korg via pip).
+- **Julia**: Korg.jl spectral synthesis is accessed either via `juliacall` (from Python) or directly from Julia scripts. The Julia environment lives at `/Users/petigura/miniforge3/envs/spindoctor/julia_env`. Run Julia scripts with:
+  ```
+  JULIA_PROJECT=/Users/petigura/miniforge3/envs/spindoctor/julia_env \
+    /Users/petigura/miniforge3/envs/spindoctor/julia_env/pyjuliapkg/install/bin/julia script.jl
+  ```
+  Run Python scripts with: `conda run -n spindoctor python script.py`
+- **Julia packages**: Korg (v1.0.1), ForwardDiff, NPZ, FFTW, SpecialFunctions.
+- **Matplotlib**: Scripts that generate plots must call `matplotlib.use("Agg")` before importing pyplot to avoid bus errors in non-interactive environments.
 
+## Codebase architecture
+
+### Core library
+
+- **`broadening.jl`** — Hirano et al. (2011) combined rotation+macroturbulence kernel, extracted from FormationTemps.jl. Key functions:
+  - `hirano_rotmacro_ft_kernel(σs, vsini, ζ_rt)`: computes kernel FT analytically (besselj0, exp). Naturally supports ForwardDiff Dual numbers.
+  - `convolve_hirano(xs, ys, vsini, ζ_rt)`: convolves a spectrum with the kernel. vsini and ζ_rt in **m/s**. Fully autodiff-compatible — decomposes Dual values/partials so all FFTs run on Float64 via FFTW, then reassembles using the product rule.
+  - Fixed a `sqrt(0)` NaN bug by clamping the limb-darkening μ argument to `max(1e-30, ...)`.
+- **`spindoctor/kernels.py`** — Pure Python implementation of the same Hirano kernel (not used by the main pipeline, kept as reference).
+
+### Spectral synthesis pipeline
+
+The forward model is: `f(θ) = convolve_hirano(apply_LSF(Korg.synthesize(...), R), vsini, ζ_RT)`
+
+Parameters θ = [Teff, logg, [Fe/H], vmic, vsini, ζ_RT]. Fiducial solar values:
+- Teff = 5777 K, logg = 4.44, [Fe/H] = 0.0, vmic = 1.0 km/s, vsini = 2.0 km/s, ζ_RT = 4.0 km/s
+
+Wavelength range: 5160–5210 Å, sampled at Korg's default Δλ = 0.01 Å (5001 pixels).
+Instrumental resolution: R = 100,000.
+
+### Autodiff Jacobian (fully working)
+
+- **`compute_jacobian.jl`** — Computes the full 5001×6 Jacobian via `ForwardDiff.jacobian` in a single pass through the Korg+Hirano pipeline. All 6 parameters differentiated via autodiff (no finite differences). Saves to `derivatives_autodiff.npz`.
+- **`compute_jacobian_findiff.jl`** — Same Jacobian via centered finite differences (for validation). Saves to `derivatives_findiff.npz`.
+
+### Benchmarks (measured on this machine)
+
+| Operation | Time |
+|---|---|
+| Single model evaluation (Float64) | ~330 ms |
+| Autodiff Jacobian (6 params, ForwardDiff) | ~2.9 s (9× model eval) |
+| Finite-diff Jacobian (6 params, 12 evals) | ~4.5 s (14× model eval) |
+
+Bottleneck: `Korg.synthesize` (radiative transfer) takes 84% of Jacobian time. `convolve_hirano` takes 65% of model eval time but scales only 2.2× under autodiff.
+
+### Simulated data and fitting
+
+- **`generate_test_data.py`** — Generates a simulated solar spectrum at R=100,000 with Poisson noise (SNR=100 in continuum). Saves to `solar_test_snr100_R100k.npz` containing: wav, flux_true, flux_noisy, flux_err, and all true parameters.
+- **`fit_spectrum.py`** — Fits the simulated spectrum using L-BFGS-B with finite-difference gradients of χ². Computes parameter uncertainties via the Fisher matrix (J^T W J). Saves results to `fit_result_lbfgsb.npz` and a diagnostic plot.
+
+### Visualization
+
+- **`plot_autodiff_derivatives.py`** — Plots all 6 derivatives (scaled to natural units) and a vsini vs ζ_RT comparison with zoom panel. Reads `derivatives_autodiff.npz`.
+- **`plot_autodiff_vs_findiff.py`** — Side-by-side comparison of autodiff vs finite-diff derivatives, with residuals showing agreement to ~1–3% for Korg params and ~1e-6 for broadening params.
+- **`compare_spectra.py`** — Compares solar and perturbed spectra at R=100k, 200k, and infinity.
+- **`compute_derivatives.py`** — Earlier derivative exploration script (uses Korg.synth + finite differences).
+
+### Benchmarking
+
+- **`bench_pipeline.jl`** — Benchmarks model eval, autodiff Jacobian, and finite-diff Jacobian (5 trials each, reports median).
+- **`profile_pipeline.jl`** — Profiles each step of the pipeline (format_A_X, interpolate_marcs, synthesize, apply_LSF, convolve_hirano) for both Float64 and Dual-number execution.
+- **`bench_threads.jl`** — Tests Julia threading.
+
+## Next steps: simulated solar spectrum fitting
+
+The immediate goal is to fit the simulated solar spectrum (`solar_test_snr100_R100k.npz`) and demonstrate that we can recover the input parameters with correct uncertainties. The existing `fit_spectrum.py` uses L-BFGS-B with finite-difference gradients, but it should be updated/extended:
+
+1. **Validate the existing fit**: Run `generate_test_data.py` to produce the test data, then run `fit_spectrum.py` and verify that all 6 parameters are recovered within their Fisher-matrix uncertainties.
+2. **Autodiff-powered fitting**: Replace the finite-difference χ² gradient in `fit_spectrum.py` with the exact gradient from the autodiff Jacobian (compute J via ForwardDiff, then ∇χ² = -2 J^T W (data - model)). This requires calling the Julia autodiff from Python via juliacall, or restructuring the fitter in Julia.
+3. **Parameter degeneracies**: Examine the Fisher matrix correlation between vsini and ζ_RT — this is the key scientific question (can we separate rotation from macroturbulence?).
+4. **Differential analysis**: Implement the linearized model f_target - f_standard ≈ J · Δθ to test whether differential vsini can be measured more precisely than absolute vsini.
+5. **Multiple noise realizations**: Run fits on many noise realizations to verify that the Fisher uncertainties are accurate and that there are no biases.
+
+## Important implementation notes
+
+- When calling Korg via `juliacall` from Python, use `Korg.synth(vsini=0.0, ...)` and apply broadening separately via `convolve_hirano` so that the Hirano kernel handles both rotation and macroturbulence together.
+- The `convolve_hirano` function expects vsini and ζ_RT in **m/s** (multiply km/s values by 1e3).
+- For Julia scripts, the linelist is loaded once with `Korg.get_VALD_solar_linelist()` (expensive on first call due to MARCS atmosphere grid construction).
+- ForwardDiff compilation overhead is ~30s on first Jacobian call; subsequent calls are ~3s.
