@@ -15,7 +15,7 @@ import matplotlib.pyplot as plt
 from juliacall import Main as jl
 
 jl.seval("using Korg")
-jl.seval('include("broadening.jl")')
+jl.seval('include("../broadening.jl")')
 Korg = jl.Korg
 convolve_hirano = jl.convolve_hirano
 
@@ -79,7 +79,7 @@ def main():
     rng = np.random.default_rng(seed=42)
     flux_noisy, flux_err = add_poisson_noise(flux_true, SNR, rng=rng)
 
-    outfile = f"solar_test_snr{SNR}_R{R // 1000}k.npz"
+    outfile = f"../output/solar_test_snr{SNR}_R{R // 1000}k.npz"
     np.savez(
         outfile,
         wav=wav, flux_true=flux_true, flux_noisy=flux_noisy, flux_err=flux_err,
@@ -121,7 +121,7 @@ def main():
     ax.axhline(1.0, color="gray", ls="--", lw=0.5, label="1% (continuum)")
     ax.legend(fontsize=9)
 
-    figname = f"solar_test_snr{SNR}_R{R // 1000}k.png"
+    figname = f"../output/solar_test_snr{SNR}_R{R // 1000}k.png"
     fig.savefig(figname, dpi=150, bbox_inches="tight")
     print(f"Saved {figname}")
     plt.close(fig)

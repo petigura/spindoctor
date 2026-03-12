@@ -17,7 +17,7 @@ import matplotlib.pyplot as plt
 from juliacall import Main as jl
 
 jl.seval("using Korg")
-jl.seval('include("broadening.jl")')
+jl.seval('include("../broadening.jl")')
 print(f"Julia threads: {jl.seval('Threads.nthreads()')}")
 Korg = jl.Korg
 convolve_hirano = jl.convolve_hirano
@@ -135,7 +135,7 @@ def plot_derivatives(wav, f0, dfdT, dfdg, dfdZ, dfdv, dfdzeta, dfdvmic, R):
     axes[-1].set_xlabel(r"Wavelength ($\AA$)")
 
     Rk = R // 1000
-    fname = f"derivatives_R{Rk}k.png"
+    fname = f"../output/derivatives_R{Rk}k.png"
     fig.savefig(fname, dpi=150, bbox_inches="tight")
     print(f"Saved {fname}")
     plt.close(fig)
@@ -200,7 +200,7 @@ def plot_vsini_vs_zeta(wav, f0, dfdv, dfdzeta, R):
     plt.setp(ax_deriv_z.get_xticklabels(), visible=False)
 
     Rk = R // 1000
-    fname = f"vsini_vs_zeta_R{Rk}k.png"
+    fname = f"../output/vsini_vs_zeta_R{Rk}k.png"
     fig.savefig(fname, dpi=150, bbox_inches="tight")
     print(f"Saved {fname}")
     plt.close(fig)

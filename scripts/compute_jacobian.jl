@@ -8,7 +8,7 @@ Saves results to derivatives_autodiff.npz for Python plotting.
 """
 
 using Korg, ForwardDiff, NPZ
-include("broadening.jl")
+include("../broadening.jl")
 
 # --- Configuration ---
 const WAVMIN = 5160.0
@@ -79,7 +79,7 @@ end
 
 # --- Save ---
 println("\nSaving to derivatives_autodiff.npz...")
-npzwrite("derivatives_autodiff.npz", Dict(
+npzwrite("../output/derivatives_autodiff.npz", Dict(
     "wav"       => WAV,
     "flux"      => collect(f0),
     "dfdTeff"   => J[:, 1],

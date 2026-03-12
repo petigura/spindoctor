@@ -20,7 +20,7 @@ ZETA0 = 4.0
 R = 100_000
 
 # --- Load autodiff results ---
-d = np.load("derivatives_autodiff.npz")
+d = np.load("../output/derivatives_autodiff.npz")
 wav       = d["wav"]
 f0        = d["flux"]
 dfdTeff   = d["dfdTeff"]
@@ -66,7 +66,7 @@ def plot_all_derivatives():
 
     axes[-1].set_xlabel(r"Wavelength ($\AA$)")
 
-    fig.savefig("derivatives_autodiff.png", dpi=150, bbox_inches="tight")
+    fig.savefig("../output/derivatives_autodiff.png", dpi=150, bbox_inches="tight")
     print("Saved derivatives_autodiff.png")
     plt.close(fig)
 
@@ -128,7 +128,7 @@ def plot_vsini_vs_zeta():
     plt.setp(ax_spec_z.get_xticklabels(), visible=False)
     plt.setp(ax_deriv_z.get_xticklabels(), visible=False)
 
-    fig.savefig("vsini_vs_zeta_autodiff.png", dpi=150, bbox_inches="tight")
+    fig.savefig("../output/vsini_vs_zeta_autodiff.png", dpi=150, bbox_inches="tight")
     print("Saved vsini_vs_zeta_autodiff.png")
     plt.close(fig)
 

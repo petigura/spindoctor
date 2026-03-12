@@ -20,8 +20,8 @@ ZETA0 = 4.0
 R = 100_000
 
 # --- Load both ---
-ad = np.load("derivatives_autodiff.npz")
-fd = np.load("derivatives_findiff.npz")
+ad = np.load("../output/derivatives_autodiff.npz")
+fd = np.load("../output/derivatives_findiff.npz")
 wav = ad["wav"]
 
 keys = ["dfdTeff", "dfdlogg", "dfdMH", "dfdvmic", "dfdvsini", "dfdzeta"]
@@ -79,6 +79,6 @@ for i, (key, scale, label) in enumerate(zip(keys, scales, labels)):
 axes[-1, 0].set_xlabel(r"Wavelength ($\AA$)")
 axes[-1, 1].set_xlabel(r"Wavelength ($\AA$)")
 
-fig.savefig("autodiff_vs_findiff.png", dpi=150, bbox_inches="tight")
+fig.savefig("../output/autodiff_vs_findiff.png", dpi=150, bbox_inches="tight")
 print("Saved autodiff_vs_findiff.png")
 plt.close(fig)

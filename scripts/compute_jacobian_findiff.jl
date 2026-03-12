@@ -2,7 +2,7 @@
 # with the ForwardDiff autodiff Jacobian.
 
 using Korg, NPZ
-include("broadening.jl")
+include("../broadening.jl")
 
 # --- Configuration (must match compute_jacobian.jl) ---
 const WAVMIN = 5160.0
@@ -74,7 +74,7 @@ println("  Computed in $(round(dt; digits=1)) s")
 
 # --- Save ---
 println("\nSaving to derivatives_findiff.npz...")
-npzwrite("derivatives_findiff.npz", Dict(
+npzwrite("../output/derivatives_findiff.npz", Dict(
     "wav"       => WAV,
     "flux"      => collect(f0),
     "dfdTeff"   => J[:, 1],

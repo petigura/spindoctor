@@ -1,7 +1,7 @@
 # Profile each step of the flux pipeline
 
 using Korg, ForwardDiff
-include("broadening.jl")
+include("../broadening.jl")
 
 const WAVMIN = 5160.0
 const WAVMAX = 5210.0

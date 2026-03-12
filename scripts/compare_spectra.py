@@ -21,9 +21,9 @@ SOLAR = dict(Teff=5777, logg=4.44, m_H=0.0, vsini=2.0)
 PERTURBED = dict(Teff=5777, logg=4.44, m_H=0.0, vsini=1.5)
 
 RESOLUTIONS = [
-    (None,    "R = $\\infty$ (no LSF)", "compare_spectra_Rinf.png"),
-    (200_000, "R = 200,000", "compare_spectra_R200k.png"),
-    (100_000, "R = 100,000", "compare_spectra_R100k.png"),
+    (None,    "R = $\\infty$ (no LSF)", "../output/compare_spectra_Rinf.png"),
+    (200_000, "R = 200,000", "../output/compare_spectra_R200k.png"),
+    (100_000, "R = 100,000", "../output/compare_spectra_R100k.png"),
 ]
 
 
@@ -109,6 +109,6 @@ axes[1].set_ylabel("Residual\n(perturbed $-$ solar)")
 axes[1].set_xlabel(r"Wavelength ($\AA$)")
 axes[1].legend(fontsize=9)
 
-fig.savefig("compare_spectra_combined.png", dpi=150, bbox_inches="tight")
+fig.savefig("../output/compare_spectra_combined.png", dpi=150, bbox_inches="tight")
 print("Saved compare_spectra_combined.png")
 plt.close(fig)

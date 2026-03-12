@@ -16,7 +16,7 @@ from scipy.optimize import minimize
 from juliacall import Main as jl
 
 jl.seval("using Korg")
-jl.seval('include("broadening.jl")')
+jl.seval('include("../broadening.jl")')
 Korg = jl.Korg
 convolve_hirano = jl.convolve_hirano
 
@@ -59,7 +59,7 @@ def synth_flux(theta, R):
 
 def main():
     # --- Load data ---
-    data = np.load("solar_test_snr100_R100k.npz")
+    data = np.load("../output/solar_test_snr100_R100k.npz")
     wav_data = data["wav"]
     flux_data = data["flux_noisy"]
     flux_err = data["flux_err"]
@@ -216,13 +216,13 @@ def main():
     ax.text(0.98, 0.95, f"RMS = {np.std(chi_i):.3f}",
             transform=ax.transAxes, fontsize=9, va="top", ha="right")
 
-    figname = "fit_result_lbfgsb.png"
+    figname = "../output/fit_result_lbfgsb.png"
     fig.savefig(figname, dpi=150, bbox_inches="tight")
     print(f"\nSaved {figname}")
     plt.close(fig)
 
     np.savez(
-        "fit_result_lbfgsb.npz",
+        "../output/fit_result_lbfgsb.npz",
         theta_best=theta_best, true_params=true_params,
         sigma=sigma, covariance=Cov, correlation=corr,
         chi2=chi2_min, chi2_red=chi2_red, n_synth=n_synth[0],
