@@ -1,0 +1,14 @@
+name: spindoctor
+channels:
+  - conda-forge
+  - defaults
+variables:
+  JULIA_NUM_THREADS: auto
+dependencies:
+  - python=3.11
+  - numpy
+  - scipy
+  - matplotlib
+  - pip
+  - pip:
+    - korg

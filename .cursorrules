@@ -1,0 +1,45 @@
+# Spin Doctor
+
+Code to measure projected rotational velocity vsini of slowly rotating stars.
+
+## Scientific Context
+
+- A star's projected rotational velocity can inform our knowledge of how the spin axis of the star is oriented relative to the line of sight. Most useful when there is a complemenatry measurement of equatorial velocity, but vsini can be useful by itself in an a statisical sense. 
+
+## Challenges
+
+- For slowly rotating stars (vsini < ~4 km/s), macroturbulent broadening is comparable to or larger than rotational broadening, making it very difficult to disentangle the two. Stars like the Sun (vsini ~ 1.9 km/s) typically only receive upper limits.
+- Macroturbulence should vary with the amplitude of granulation. So there should be a relationship between a stars fundemental parmeters and vmac. However, this relationship is uncertain, so prediting vmac has uncertanties.
+- The total broadening kernel is not a simple convolution of separate rotation and macroturbulence kernels (Gray 2005), adding complexity to forward modeling.
+- In Lubin, Petigura, et al., we generated Pheonix models and computed the CCF using the espresso masks and compared them to real spectra also convolved with the espresso masks. A challenge here is that the Pheonix models are imperfect. Lines are sometimes, absent or in the wrong places. So the data-model comparison was not great.
+
+## Idea for this project
+
+- I'd like to leverage empirical spectra, to side-step the inaccuracies in the stellar models. 
+- My idea is that if we have a spectrum of a star with a an unknown vsini, bu twe compare it to a star with similar properties and a well known vsini, we might be able to do a differential analysis to measure the unknown star's vsini. Here's the general model. In general, the spectrum f is a nonlinear function of theta
+
+f(theta) where theta = {teff, logg, [Fe/H], vsini, zeta} 
+
+zeta itself is a function of {teff, logg, [Fe/H]}
+
+The difference between the "target star" flux and the "standard star flux", should be understandable in terms of partial derivatives 
+
+f_t(theta_t) - f_s(theta_s) = Delta f = grad(f)_theta_s dot Delta theta
+
+If the error is small, I should be able to solve for Delta theta (and thereby recover Delta vsini)
+
+## Instructions
+
+1. Please explore this using simulated data. We can start from the Pheonix model with solar parameters. 
+1. The first thing I would like to see is the spectral derivatives as a function of teff, logg, [Fe/H], vsini 
+
+## Key references
+
+- Read the paper `papers/vsini_macro.pdf` (Lubin & Petigura 2025) for the detailed approach to deriving a vmac-numax relationship using KPF spectra.
+- Search the web for Masuda, Petigura, & Hall (2022) for context on the limits of measuring slow rotation.
+- Search the web for Brewer et al. (2016) for the traditional spectral fitting approach to vsini and vmac.
+- Search the web for Hirano et al. (2011) for the combined rotation+macroturbulence broadening kernel used in the synthetic spectra pipeline.
+
+## Prior work
+
+
