@@ -10,7 +10,7 @@ For each star:
 
 Usage (run from examples/doyle-kpf/):
     PYTHON_JULIACALL_HANDLE_SIGNALS=yes conda run --no-capture-output -n spindoctor \
-        python -u fit_kpf_vsini_vmac.py --stars KIC6106415
+        python -u fit_kpf_vsini_vmac.py --stars KIC7970740
 """
 
 import os
@@ -339,7 +339,7 @@ def main():
     args = parser.parse_args()
 
     available = []
-    for sid in (args.stars or ["KIC7970740", "KIC4914923", "KIC6106415", "KIC8006161"]):
+    for sid in (args.stars or ["KIC7970740", "KIC4914923", "KIC8006161"]):
         if sid not in STAR_PARAMS:
             print(f"WARNING: {sid} has no stellar parameters, skipping")
             continue

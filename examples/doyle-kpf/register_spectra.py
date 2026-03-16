@@ -6,7 +6,7 @@ velocity offset, then plot both before and after registration.
 
 Usage (run from examples/doyle-kpf/):
     PYTHON_JULIACALL_HANDLE_SIGNALS=yes conda run --no-capture-output -n spindoctor \
-        python -u register_spectra.py --stars KIC6106415
+        python -u register_spectra.py --stars KIC7970740
 """
 
 import os
@@ -216,7 +216,7 @@ def plot_registration(starname, dv_all, wav_jl, flux_jl):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--stars", nargs="*",
-                        default=["KIC7970740", "KIC4914923", "KIC6106415"])
+                        default=["KIC7970740", "KIC4914923", "KIC8006161"])
     args = parser.parse_args()
 
     for starname in args.stars:

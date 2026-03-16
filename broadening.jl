@@ -144,8 +144,10 @@ function convolve_hirano(xs, ys, vsini, ζ_rt; u1=0.43, u2=0.31)
 
     N  = length(xs)
     i0 = N ÷ 2 + 1
-    λ0 = Float64(xs[i0])
-    vs = c_ms .* (Float64.(xs) .- λ0) ./ λ0
+    # Use primal values for wavelength grid (FFT requires Float64; xs may be Dual when wl_shift is differentiated)
+    λ0 = ForwardDiff.value(xs[i0])
+    xs_val = ForwardDiff.value.(xs)
+    vs = c_ms .* (xs_val .- λ0) ./ λ0
     Δv = (vs[end] - vs[1]) / (N - 1)
 
     σ = FFTW.fftfreq(N) ./ Δv

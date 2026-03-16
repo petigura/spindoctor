@@ -47,22 +47,24 @@ spindoctor/
 ├── spindoctor/            # Python package (reference implementation)
 │   ├── __init__.py
 │   └── kernels.py         # Python Hirano kernel (not used by main pipeline)
-├── scripts/               # All runnable scripts (run from scripts/ directory)
+├── scripts/               # Earlier standalone scripts (run from scripts/ directory)
 │   ├── compute_jacobian.jl
 │   ├── compute_jacobian_findiff.jl
 │   ├── bench_pipeline.jl
 │   ├── profile_pipeline.jl
 │   ├── bench_threads.jl
-│   ├── generate_test_data.py
-│   ├── fit_spectrum.py
 │   ├── compare_spectra.py
 │   ├── compute_derivatives.py
 │   ├── plot_autodiff_derivatives.py
 │   └── plot_autodiff_vs_findiff.py
-└── output/                # All generated outputs (.npz data, .png plots)
+├── examples/              # Self-contained analysis examples (each run from its own directory)
+│   ├── fit-sun/           # Simulated solar spectrum fitting
+│   ├── doyle-replication/ # Doyle et al. (2014) synthetic data replication
+│   └── doyle-kpf/        # Doyle method applied to real KPF spectra
+└── output/                # Outputs from scripts/ (.npz data, .png plots)
 ```
 
-All scripts assume they are run from the `scripts/` directory. They reference `../broadening.jl` for the core library and `../output/` for reading/writing data and plots.
+All `scripts/` assume they are run from the `scripts/` directory. Each `examples/` subdirectory is self-contained and run from its own directory.
 
 ## Environment and setup
 
@@ -98,12 +100,9 @@ The forward model is: `f(θ) = convolve_hirano(apply_LSF(Korg.synthesize(...), R
 Parameters θ = [Teff, logg, [Fe/H], vmic, vsini, ζ_RT]. Fiducial solar values:
 - Teff = 5777 K, logg = 4.44, [Fe/H] = 0.0, vmic = 1.0 km/s, vsini = 2.0 km/s, ζ_RT = 4.0 km/s
 
-Wavelength range: 5160–5210 Å, sampled at Korg's default Δλ = 0.01 Å (5001 pixels).
-Instrumental resolution: R = 100,000.
+### Autodiff Jacobian
 
-### Autodiff Jacobian (fully working)
-
-- **`scripts/compute_jacobian.jl`** — Computes the full 5001×6 Jacobian via `ForwardDiff.jacobian` in a single pass through the Korg+Hirano pipeline. All 6 parameters differentiated via autodiff (no finite differences). Saves to `output/derivatives_autodiff.npz`.
+- **`scripts/compute_jacobian.jl`** — Computes the full 5001×6 Jacobian via `ForwardDiff.jacobian` in a single pass through the Korg+Hirano pipeline. Saves to `output/derivatives_autodiff.npz`.
 - **`scripts/compute_jacobian_findiff.jl`** — Same Jacobian via centered finite differences (for validation). Saves to `output/derivatives_findiff.npz`.
 
 ### Benchmarks (measured on this machine)
@@ -114,35 +113,65 @@ Instrumental resolution: R = 100,000.
 | Autodiff Jacobian (6 params, ForwardDiff) | ~2.9 s (9× model eval) |
 | Finite-diff Jacobian (6 params, 12 evals) | ~4.5 s (14× model eval) |
 
-Bottleneck: `Korg.synthesize` (radiative transfer) takes 84% of Jacobian time. `convolve_hirano` takes 65% of model eval time but scales only 2.2× under autodiff.
+## Examples
 
-### Simulated data and fitting
+### `examples/fit-sun/` — Simulated solar spectrum fitting
 
-- **`scripts/generate_test_data.py`** — Generates a simulated solar spectrum at R=100,000 with Poisson noise (SNR=100 in continuum). Saves to `output/solar_test_snr100_R100k.npz` containing: wav, flux_true, flux_noisy, flux_err, and all true parameters.
-- **`scripts/fit_spectrum.py`** — Fits the simulated spectrum using L-BFGS-B with finite-difference gradients of χ². Computes parameter uncertainties via the Fisher matrix (J^T W J). Saves results to `output/fit_result_lbfgsb.npz` and a diagnostic plot.
+Fits a simulated solar spectrum (single 50 Å window, VALD linelist) to validate the autodiff pipeline. 
 
-### Visualization
+- **`flux_pipeline.jl`** — Synthesis pipeline for 5160–5210 Å using full VALD linelist. Provides `flux_and_jacobian(p, R_inst)` with ForwardDiff.
+- **`generate_test_data.py`** — Generates simulated solar spectrum at R=100k with Poisson noise (SNR=100). Saves to `output/solar_test_snr100_R100k.npz`.
+- **`fit_spectrum.py`** — L-BFGS-B fit of all 6 parameters (Teff, logg, [Fe/H], vmic, vsini, vmac) using autodiff Jacobian from Julia. Computes Fisher matrix uncertainties. Supports `--R 100000` or `--R 200000`.
 
-- **`scripts/plot_autodiff_derivatives.py`** — Plots all 6 derivatives (scaled to natural units) and a vsini vs ζ_RT comparison with zoom panel. Reads `output/derivatives_autodiff.npz`.
-- **`scripts/plot_autodiff_vs_findiff.py`** — Side-by-side comparison of autodiff vs finite-diff derivatives, with residuals showing agreement to ~1–3% for Korg params and ~1e-6 for broadening params.
-- **`scripts/compare_spectra.py`** — Compares solar and perturbed spectra at R=100k, 200k, and infinity.
-- **`scripts/compute_derivatives.py`** — Earlier derivative exploration script (uses Korg.synth + finite differences).
+Run from `examples/fit-sun/`:
+```
+PYTHON_JULIACALL_HANDLE_SIGNALS=yes conda run --no-capture-output -n spindoctor python -u fit_spectrum.py --R 100000
+```
 
-### Benchmarking
+### `examples/doyle-replication/` — Doyle et al. (2014) synthetic data replication
 
-- **`scripts/bench_pipeline.jl`** — Benchmarks model eval, autodiff Jacobian, and finite-diff Jacobian (5 trials each, reports median).
-- **`scripts/profile_pipeline.jl`** — Profiles each step of the pipeline (format_A_X, interpolate_marcs, synthesize, apply_LSF, convolve_hirano) for both Float64 and Dual-number execution.
-- **`scripts/bench_threads.jl`** — Tests Julia threading.
+Replicates the Doyle method on synthetic spectra: 20 isolated spectral lines, custom Doyle linelist (Table 1 log gf values), multiple stars spanning Teff 5290–6264 K.
 
-## Next steps: simulated solar spectrum fitting
+- **`doyle_tables.py`** — Reference data: 20 Doyle lines (wavelength, species, chi, log gf) and stellar parameters for Sun, KIC7970740, KIC4914923, KIC6106415, KIC1435467.
+- **`flux_pipeline_chunks.jl`** — Multi-chunk synthesis pipeline using the 20-line Doyle linelist (not VALD). Provides `flux_and_jacobian_chunk()` with ForwardDiff.
+- **`generate_doyle_data.py`** — Synthesizes all 20 Doyle windows for each star at R=80k and R=100k with SNR=100 noise. Saves `output/{star}_R100k.npz`.
+- **`fit_vmac_fixed_vsini.py`** — Per-line 1D vmac fits with vsini held fixed (Doyle's original approach). Reports per-line vmac ± sigma and weighted mean.
+- **`fit_vmac_vsini_joint.py`** — Joint vsini + vmac fit across all 20 lines with L-BFGS-B + ForwardDiff gradients. Computes 2×2 Fisher matrix (vsini–vmac correlation).
+- **`plot_doyle_lines.py`**, **`plot_results.py`**, **`plot_joint_corner.py`** — Visualization scripts.
 
-The immediate goal is to fit the simulated solar spectrum (`output/solar_test_snr100_R100k.npz`) and demonstrate that we can recover the input parameters with correct uncertainties. The existing `scripts/fit_spectrum.py` uses L-BFGS-B with finite-difference gradients, but it should be updated/extended:
+Run from `examples/doyle-replication/`:
+```
+PYTHON_JULIACALL_HANDLE_SIGNALS=yes conda run --no-capture-output -n spindoctor python -u generate_doyle_data.py
+PYTHON_JULIACALL_HANDLE_SIGNALS=yes conda run --no-capture-output -n spindoctor python -u fit_vmac_vsini_joint.py
+```
 
-1. **Validate the existing fit**: Run `scripts/generate_test_data.py` to produce the test data, then run `scripts/fit_spectrum.py` and verify that all 6 parameters are recovered within their Fisher-matrix uncertainties.
-2. **Autodiff-powered fitting**: Replace the finite-difference χ² gradient in `scripts/fit_spectrum.py` with the exact gradient from the autodiff Jacobian (compute J via ForwardDiff, then ∇χ² = -2 J^T W (data - model)). This requires calling the Julia autodiff from Python via juliacall, or restructuring the fitter in Julia.
-3. **Parameter degeneracies**: Examine the Fisher matrix correlation between vsini and ζ_RT — this is the key scientific question (can we separate rotation from macroturbulence?).
-4. **Differential analysis**: Implement the linearized model f_target - f_standard ≈ J · Δθ to test whether differential vsini can be measured more precisely than absolute vsini.
-5. **Multiple noise realizations**: Run fits on many noise realizations to verify that the Fisher uncertainties are accurate and that there are no biases.
+### `examples/doyle-kpf/` — Doyle method on real KPF spectra
+
+Applies the Doyle fitting method to real KPF observations. Uses the Doyle Table 1 linelist (20 lines with Doyle log gf values). Fits Teff, [Fe/H], vsini, and vmac jointly (logg and vmic fixed).
+
+**Targets**: KIC7970740, KIC4914923, KIC8006161 (KIC6106415 excluded: too low S/N).
+
+- **`doyle_tables.py`** → symlink to `../doyle-replication/doyle_tables.py`
+- **`flux_pipeline_chunks.jl`** → symlink to `../doyle-replication/flux_pipeline_chunks.jl`
+- **`flux_pipeline_kpf.jl`** — Synthesis pipeline using Doyle linelist. Provides `flux_and_jacobian_chunk(chunk_idx, p, R_inst)` for full 6-parameter autodiff Jacobian. Key detail: flux is computed before `ForwardDiff.jacobian` to avoid mutation issues.
+- **`load_kpf_doyle.py`** — Extracts ±3 Å windows around 20 Doyle lines from KPF L1 FITS files. Uses L2 `CCFRV` for systemic velocity and L1 `BARY_CORR` for barycentric correction. KPF L1 wavelengths are already in vacuum. Saves `output/{star}_kpf.npz`.
+- **`fit_kpf_vsini_vmac.py`** — Joint 4-parameter fit (Teff, [Fe/H], vsini, vmac) using L-BFGS-B with ForwardDiff autodiff gradients. Per-chunk multiplicative scale factors fit analytically (clipped to [0.8, 1.2]). Computes Fisher matrix uncertainties and vsini–vmac correlation. R_KPF = 92,000.
+- **`register_spectra.py`** — Cross-correlates model vs data per line to check wavelength registration.
+- **`plot_model_vs_data.py`** — Diagnostic overlay of model and data for each line window.
+
+KPF data lives at `/Users/petigura/code/velocimeter/data/kpf/L1/` and `L2/`.
+
+Run from `examples/doyle-kpf/`:
+```
+PYTHON_JULIACALL_HANDLE_SIGNALS=yes conda run --no-capture-output -n spindoctor python -u load_kpf_doyle.py
+PYTHON_JULIACALL_HANDLE_SIGNALS=yes conda run --no-capture-output -n spindoctor python -u fit_kpf_vsini_vmac.py
+```
+
+## Next steps
+
+1. **Differential analysis**: Implement the linearized model f_target - f_standard ≈ J · Δθ to test whether differential vsini can be measured more precisely than absolute vsini.
+2. **Parameter degeneracies**: Examine Fisher matrix correlations between vsini and vmac across different stars and S/N levels.
+3. **Multiple noise realizations**: Run fits on many noise realizations to verify that Fisher uncertainties are accurate and unbiased.
 
 ## Important implementation notes
 

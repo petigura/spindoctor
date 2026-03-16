@@ -24,3 +24,4 @@ build/
 
 # Generated output
 examples/doyle-kpf/output/
+examples/compare-linelists/output/

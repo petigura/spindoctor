@@ -119,7 +119,7 @@ def plot_star(starname):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--stars", nargs="*",
-                        default=["KIC7970740", "KIC4914923", "KIC6106415"])
+                        default=["KIC7970740", "KIC4914923", "KIC8006161"])
     args = parser.parse_args()
 
     for starname in args.stars:
