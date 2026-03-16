@@ -21,3 +21,6 @@ build/
 
 # Conda
 *.conda
+
+# Generated output
+examples/doyle-kpf/output/
