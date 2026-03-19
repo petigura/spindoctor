@@ -109,6 +109,7 @@ print("Loading Julia pipeline ...")
 jl.seval("using Korg, ForwardDiff")
 jl.seval('include("flux_pipeline.jl")')
 flux_and_jacobian_chunk = jl.flux_and_jacobian_chunk
+flux_stages_chunk = jl.flux_stages_chunk
 
 R_KPF = 92_000
 
@@ -246,7 +247,7 @@ def fit_star(starname, mode_name):
         vals = {name: theta[i] for i, name in enumerate(free_params)}
         parts = "  ".join(f"{name}={vals[name]:8.3f}" for name in free_params)
         print(f"    iter {iter_log['n']:3d}  {parts}  "
-              f"chi2r={chi2r:8.2f}  |grad|={np.linalg.norm(grad):.2e}  "
+              f"chi2={chi2_val:10.1f} chi2r={chi2r:8.2f}  |grad|={np.linalg.norm(grad):.2e}  "
               f"scales={np.min(scales):.3f}-{np.max(scales):.3f}")
         return chi2_val, grad
 
@@ -258,27 +259,31 @@ def fit_star(starname, mode_name):
     ])
     bounds = [PARAM_BOUNDS[name] for name in free_params]
 
+    n_pix_total = sum(len(d) for d in data_chunks)
+    dof = n_pix_total - n_free - n_chunks
+    ftol = 0.01 / dof  # stop when delta_chi2 << 1 (ftol * chi2 ~ 0.01)
+
     print(f"\nFitting {starname} mode={mode_name} (logg={logg:.2f}, vmic={vmic:.2f} fixed)")
     print(f"  Free params: {free_params}")
     print(f"  Linelist: {linelist_name}, half_width: {half_width} A, "
           f"{n_chunks} chunks")
     print(f"  Lines: {[DOYLE_LINES[i][0] for i in line_indices]}")
     print(f"  Initial: {dict(zip(free_params, theta0))}")
+    print(f"  dof={dof}, ftol={ftol:.2e}")
 
     t0 = time.time()
     result = minimize(
         chi2_and_grad, theta0, method="L-BFGS-B", jac=True,
-        bounds=bounds, options={"maxiter": 150, "ftol": 1e-12, "gtol": 1e-8},
+        bounds=bounds, options={"maxiter": 150, "ftol": ftol, "gtol": 1e-8},
     )
     elapsed = time.time() - t0
     theta_best = result.x
 
-    n_pix_total = sum(len(d) for d in data_chunks)
-    chi2_red = result.fun / (n_pix_total - n_free - n_chunks)
+    chi2_red = result.fun / dof
 
     print(f"\n  Converged: {result.success}  ({result.message})")
     print(f"  Best: {dict(zip(free_params, theta_best))}")
-    print(f"  chi2_red={chi2_red:.4f}, {elapsed:.1f}s, {iter_log['n']} evals")
+    print(f"  chi2={result.fun:.1f} chi2_red={chi2_red:.4f}, {elapsed:.1f}s, {iter_log['n']} evals")
 
     _, J_best_chunks, scales_best = compute_model_and_jacobian(theta_best)
     W = np.concatenate(inv_var_chunks)
@@ -335,24 +340,49 @@ def plot_fit(starname, mode_name, star, line_indices,
 
     dw_list = get_dw_from_theta(theta_best, free_params) if (mode_name == "doyle_fe" and theta_best is not None and free_params is not None) else [0.0] * len(line_indices)
 
+    stage_labels = [
+        "1. vmic only (R=∞)",
+        "2. + instrumental",
+        "3. + vmac",
+        "4. + vsini (full)",
+    ]
+    stage_colors = ["#2ca02c", "#1f77b4", "#ff7f0e", "#d62728"]
+    stage_lw = [0.6, 0.6, 0.6, 0.8]
+
     for ci, li in enumerate(line_indices):
         ax = axes_flat[ci]
         wd = wav_data_chunks[ci]
         fd = data_chunks[ci]
 
         p_arr = np.array(p_best_full, dtype=float)
-        wls_jl, flux_jl, _ = flux_and_jacobian_chunk(
-            li + 1, p_arr, R_KPF, linelist_name, half_width,
-        )
-        wav_korg = np.atleast_1d(np.asarray(wls_jl, dtype=float)).flatten()
-        flux_korg = np.atleast_1d(np.asarray(flux_jl, dtype=float)).ravel()
+        stages_jl = flux_stages_chunk(li + 1, p_arr, R_KPF, linelist_name, half_width)
+        wav_korg = np.atleast_1d(np.asarray(stages_jl[0], dtype=float)).flatten()
         dw_i = dw_list[ci] if mode_name == "doyle_fe" else 0.0
-        f_interp = interp1d(wav_korg, flux_korg, kind="cubic",
-                            bounds_error=False, fill_value=1.0)
-        flux_model = scale_factors[ci] * f_interp(wd - dw_i)
+        wd_interp = wd - dw_i
 
         ax.plot(wd, fd, "k-", lw=0.5, label="KPF data")
-        ax.plot(wd, flux_model, "r-", lw=0.5, alpha=0.8, label="Model")
+
+        for si, (flux_jl, label, color, lw) in enumerate(
+            zip(stages_jl[1:], stage_labels, stage_colors, stage_lw)
+        ):
+            flux_s = np.atleast_1d(np.asarray(flux_jl, dtype=float)).ravel()
+            if mode_name == "doyle_fe":
+                spl = CubicSpline(wav_korg, flux_s)
+                flux_interp = spl(wd_interp)
+            else:
+                f_interp = interp1d(wav_korg, flux_s, kind="cubic",
+                                    bounds_error=False, fill_value=1.0)
+                flux_interp = f_interp(wd_interp)
+            ax.plot(wd, scale_factors[ci] * flux_interp, "-", color=color, lw=lw,
+                    alpha=0.85, label=label)
+
+        flux_s4 = np.atleast_1d(np.asarray(stages_jl[4], dtype=float)).ravel()
+        flux_model = scale_factors[ci] * (
+            CubicSpline(wav_korg, flux_s4)(wd_interp)
+            if mode_name == "doyle_fe"
+            else interp1d(wav_korg, flux_s4, kind="cubic",
+                         bounds_error=False, fill_value=1.0)(wd_interp)
+        )
         resid = fd - flux_model
         ax.plot(wd, resid + 0.1, "b-", lw=0.3, alpha=0.5)
         ax.axhline(0.1, color="b", ls=":", lw=0.3, alpha=0.3)

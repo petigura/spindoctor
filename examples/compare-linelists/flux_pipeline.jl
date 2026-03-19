@@ -116,3 +116,53 @@ end
 
 # flux_and_jacobian_chunk_with_shift removed: wavelength shifts are applied in Python
 # by interpolating model at (data_wav - dw), avoiding synthesis grid changes under autodiff.
+
+# ---------------------------------------------------------------------------
+# Progressive broadening stages (for visualization)
+# ---------------------------------------------------------------------------
+
+"""
+    flux_stages_chunk(chunk_idx, p, R_inst, linelist_name, half_width)
+
+Compute flux at four progressive broadening stages for a single chunk:
+  1. vmic only (zeta=0, vsini=0, R=∞)
+  2. + instrumental resolution (R_inst)
+  3. + macroturbulence (zeta at best fit)
+  4. + rotation (vsini at best fit)
+
+Returns (wavelengths, flux_s1, flux_s2, flux_s3, flux_s4).
+"""
+function flux_stages_chunk(chunk_idx, p, R_inst, linelist_name, half_width)
+    p = collect(Float64, p)
+    ll = get_linelist(linelist_name)
+    wl_center = CHUNK_CENTERS_VAC[chunk_idx]
+    wavmin = wl_center - half_width
+    wavmax = wl_center + half_width
+
+    Teff, logg, feh, vmic, vsini_kms, vmac_kms = p
+    A_X = Korg.format_A_X(feh)
+    atm = Korg.interpolate_marcs(Teff, logg, A_X;
+                                 clamp_abundances=true,
+                                 perturb_at_grid_values=true)
+    sol = Korg.synthesize(atm, ll, A_X, (wavmin, wavmax);
+                          vmic=vmic,
+                          electron_number_density_warn_threshold=Inf)
+
+    flux_rect = sol.flux ./ sol.cntm
+    wl = collect(Float64.(sol.wavelengths))
+
+    # Stage 1: vmic only (no LSF, no vsini/zeta)
+    flux_s1 = copy(flux_rect)
+
+    # Stage 2: + instrumental resolution
+    flux_lsf = Korg.apply_LSF(flux_rect, wl, R_inst)
+    flux_s2 = copy(flux_lsf)
+
+    # Stage 3: + macroturbulence (vsini=0)
+    flux_s3 = convolve_hirano(wl, flux_lsf, 0.0, vmac_kms * 1e3)
+
+    # Stage 4: + rotation (full model)
+    flux_s4 = convolve_hirano(wl, flux_lsf, vsini_kms * 1e3, vmac_kms * 1e3)
+
+    return (wl, flux_s1, flux_s2, flux_s3, flux_s4)
+end
