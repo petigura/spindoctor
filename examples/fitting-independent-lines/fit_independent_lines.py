@@ -8,7 +8,7 @@ Each Fe segment is fit separately with free parameters:
   feh, vsini, vmac, dw, c0, c1, c2
 (vsini and vmac are bounded and plotted on [-6, 6] km/s; see VSINI_VMAC_LIM_KMS.)
 Initial guess: [Fe/H] and v sin i start at literature + small offsets (INIT_DFEH_DEX,
-INIT_DVSINI_KMS); dw, c0, c1, c2 use INIT_* constants (small continuum).
+INIT_DVSINI_KMS); dw, c0, c1, c2 use INIT_* constants.
 
 Continuum: q(λ) = (1 + c0) + c1*(λ - λ0) + c2*(λ - λ0)^2 with λ0 the vacuum line center;
   c0 is the fractional offset of the multiplicative factor at line center (bounded ±0.1);
@@ -73,13 +73,13 @@ LINELIST_NAME = "doyle"
 VSINI_VMAC_LIM_KMS = (-6.0, 6.0)
 
 PARAM_BOUNDS = {
-    "feh": (-0.5, 0.5),
+    "feh": (-2.0, 0.5),
     "vsini": VSINI_VMAC_LIM_KMS,
     "vmac": VSINI_VMAC_LIM_KMS,
     "dw": (-0.04, 0.04),
     "c0": (-0.1, 0.1),
-    "c1": (-5.0, 5.0),
-    "c2": (-80.0, 80.0),
+    "c1": (-0.1, 0.1),
+    "c2": (-0.1, 0.1),
 }
 
 # L-BFGS-B initial guess: small offset from literature [Fe/H] and v sin i; small continuum.
@@ -87,8 +87,8 @@ INIT_DFEH_DEX = 0.01
 INIT_DVSINI_KMS = 0.1
 INIT_DW = 0.001
 INIT_C0 = 0.001
-INIT_C1 = 1e-3
-INIT_C2 = 1e-4
+INIT_C1 = 0.0
+INIT_C2 = 0.0
 
 STAR_PARAMS = {s["id"]: s for s in STARS}
 STAR_PARAMS["KIC8006161"] = {
@@ -154,7 +154,22 @@ def continuum_q(dx, c0, c1, c2):
 
 def get_c_from_theta(theta, free_params):
     d = dict(zip(free_params, theta))
-    return d.get("c0", 0.0), d.get("c1", 0.0), d.get("c2", 0.0)
+    return (
+        float(d.get("c0", 0.0)),
+        float(d.get("c1", 0.0)),
+        float(d.get("c2", 0.0)),
+    )
+
+
+def _format_theta_iterate(theta, free_params):
+    d = dict(zip(free_params, theta))
+    parts = []
+    for k in free_params:
+        if k in ("c1", "c2"):
+            parts.append(f"{k}={d[k]:.6e}")
+        else:
+            parts.append(f"{k}={d[k]:8.3f}")
+    return "  ".join(parts)
 
 
 def get_dw_from_theta(theta, free_params):
@@ -351,8 +366,7 @@ def fit_one_line(starname, li, file_tag="", vsini_prior=None):
             grad[i_vsini] += (v - mu) / (sig**2)
         chi2r = chi2_val / max(dof, 1)
         iter_log["n"] += 1
-        vals = dict(zip(free_params, theta))
-        parts = "  ".join(f"{k}={vals[k]:8.3f}" for k in free_params)
+        parts = _format_theta_iterate(theta, free_params)
         print(
             f"    iter {iter_log['n']:3d}  {parts}  "
             f"chi2={chi2_val:10.1f} chi2r={chi2r:8.2f}  |grad|={np.linalg.norm(grad):.2e}"
@@ -371,7 +385,7 @@ def fit_one_line(starname, li, file_tag="", vsini_prior=None):
             f"  v sin i prior: N({vsini_prior['mu']:.3f}, {vsini_prior['sigma']:.3f}²) km/s "
             "(literature lit_vsini)"
         )
-    print(f"  Initial: {dict(zip(free_params, theta0))}")
+    print(f"  Initial: {_format_theta_iterate(theta0, free_params)}")
 
     t0 = time.time()
     result = minimize(
@@ -542,7 +556,7 @@ def plot_line_spectrum(
     ax.axvline(DOYLE_CENTERS_VAC[li], color="green", ls="--", lw=0.7, alpha=0.7)
     ax.set_title(
         f"{line_wav_air:.1f} {species}  dw={dw_i:+.4f}  "
-        f"c0={c0:.3f} c1={c1:.2f} c2={c2:.1f}",
+        f"c0={c0:.4f} c1={c1:.5f} c2={c2:.5f}",
         fontsize=8,
     )
     ax.set_ylim(-0.05, 1.15)

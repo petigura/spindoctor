@@ -22,8 +22,9 @@ export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
 MAX_PARALLEL="${MAX_PARALLEL:-6}"
 
-PY="${PYTHON:-python3}"
-STARS_ALL=($("$PY" -c "from doyle_kpf_discover import discover_astero_kpf_targets; print(' '.join(discover_astero_kpf_targets()))"))
+# Use conda env Python so doyle_kpf_discover (numpy, etc.) imports succeed.
+PY_DISCOVER=(conda run --no-capture-output -n spindoctor python)
+STARS_ALL=($("${PY_DISCOVER[@]}" -c "from doyle_kpf_discover import discover_astero_kpf_targets; print(' '.join(discover_astero_kpf_targets()))"))
 if [ "${#STARS_ALL[@]}" -eq 0 ]; then
   echo "ERROR: discover_astero_kpf_targets returned no stars (check L1/L2 paths)." >&2
   exit 1
