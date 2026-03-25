@@ -25,3 +25,5 @@ build/
 # Generated output
 examples/doyle-kpf/output/
 examples/compare-linelists/output/
+examples/fitting-w-phi/output/
+examples/fitting-independent-lines/output/

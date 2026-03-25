@@ -49,9 +49,9 @@ DOYLE_LINES_ARR = np.array(
 # Columns: id, Teff (K), logg (dex), vmic (km/s), vsini (km/s), vmac (km/s), feh (dex)
 # Errors from Bruntt et al. (2012): Teff ±60 K, logg ±0.03, vmic ±0.05 km/s
 STARS = [
-    {"id": "Sun",         "teff": 5777, "logg": 4.44, "vmic": 1.00, "vsini": 1.90, "vsini_err": 0.10, "vmac": 3.21, "feh": 0.0},
-    {"id": "KIC7970740",  "teff": 5290, "logg": 4.58, "vmic": 0.68, "vsini": 0.70, "vsini_err": 0.20, "vmac": 2.50, "feh": 0.0},
-    {"id": "KIC4914923",  "teff": 5905, "logg": 4.21, "vmic": 1.19, "vsini": 2.46, "vsini_err": 0.39, "vmac": 4.13, "feh": 0.0},
-    {"id": "KIC6106415",  "teff": 5990, "logg": 4.31, "vmic": 1.15, "vsini": 3.66, "vsini_err": 0.14, "vmac": 4.14, "feh": 0.0},
-    {"id": "KIC1435467",  "teff": 6264, "logg": 4.09, "vmic": 1.45, "vsini": 10.58, "vsini_err": 0.70, "vmac": 5.61, "feh": 0.0},
+    {"id": "Sun",         "teff": 5777, "teff_err": 1.0, "logg": 4.44, "vmic": 1.00, "vsini": 1.90, "vsini_err": 0.10, "vmac": 3.21, "feh": 0.0},
+    {"id": "KIC7970740",  "teff": 5290, "teff_err": 60.0, "logg": 4.58, "vmic": 0.68, "vsini": 0.70, "vsini_err": 0.20, "vmac": 2.50, "feh": 0.0},
+    {"id": "KIC4914923",  "teff": 5905, "teff_err": 60.0, "logg": 4.21, "vmic": 1.19, "vsini": 2.46, "vsini_err": 0.39, "vmac": 4.13, "feh": 0.0},
+    {"id": "KIC6106415",  "teff": 5990, "teff_err": 60.0, "logg": 4.31, "vmic": 1.15, "vsini": 3.66, "vsini_err": 0.14, "vmac": 4.14, "feh": 0.0},
+    {"id": "KIC1435467",  "teff": 6264, "teff_err": 60.0, "logg": 4.09, "vmic": 1.45, "vsini": 10.58, "vsini_err": 0.70, "vmac": 5.61, "feh": 0.0},
 ]

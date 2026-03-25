@@ -18,16 +18,13 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from doyle_tables import DOYLE_LINES, STARS, LINE_WINDOW_HALF_WIDTH
+from doyle_tables import DOYLE_LINES, LINE_WINDOW_HALF_WIDTH
+from doyle_kpf_discover import KPF_L1_DIR, KPF_L2_DIR, discover_kpf_targets
 
 # --- Configuration ---
-KPF_L1_DIR = Path("/Users/petigura/code/velocimeter/data/kpf/L1")
-KPF_L2_DIR = Path("/Users/petigura/code/velocimeter/data/kpf/L2")
 TRACE = 2  # main science fiber
 HALF_WIDTH = LINE_WINDOW_HALF_WIDTH  # 3.0 Å
 C_KMS = 299792.458
-
-KPF_TARGETS = ["KIC7970740", "KIC4914923", "KIC8006161"]
 
 
 def air_to_vacuum(wave_air):
@@ -202,10 +199,22 @@ def plot_extraction(starname, result, outfile):
 def main():
     parser = argparse.ArgumentParser(description="Extract Doyle line windows from KPF L1 data")
     parser.add_argument("--stars", nargs="*", default=None,
-                        help="Star IDs to process (default: all KPF targets)")
+                        help="Star IDs to process (default: see --subset)")
+    parser.add_argument(
+        "--subset",
+        choices=["doyle", "astero"],
+        default="astero",
+        help=(
+            "Velocimeter sample.csv subset when --stars is omitted: "
+            "doyle (in_Doyle) or astero (sample=ASTERO). Default: astero."
+        ),
+    )
     args = parser.parse_args()
 
-    stars_to_process = args.stars or KPF_TARGETS
+    stars_to_process = (
+        args.stars if args.stars else discover_kpf_targets(subset=args.subset)
+    )
+    print(f"KIC targets ({args.subset}) with L1+L2: {stars_to_process}")
 
     for starname in stars_to_process:
         l1 = KPF_L1_DIR / f"{starname}_L1.fits"

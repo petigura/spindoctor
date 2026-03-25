@@ -159,7 +159,7 @@ Applies the Doyle fitting method to real KPF observations. Uses the Doyle Table 
 - **`register_spectra.py`** — Cross-correlates model vs data per line to check wavelength registration.
 - **`plot_model_vs_data.py`** — Diagnostic overlay of model and data for each line window.
 
-KPF data lives at `/Users/petigura/code/velocimeter/data/kpf/L1/` and `L2/`.
+KPF data lives at `/Users/petigura/code/velocimeter/data/L1/` and `L2/` (override with ``KPF_L1_DIR`` / ``KPF_L2_DIR``). The Doyle KPF target list comes from velocimeter ``data/sample.csv`` (column ``in_Doyle``), not ``doyle_tables.STARS`` — override path with ``VELOCIMETER_SAMPLE_CSV``.
 
 Run from `examples/doyle-kpf/`:
 ```
