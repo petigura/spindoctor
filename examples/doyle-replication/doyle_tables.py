@@ -55,3 +55,19 @@ STARS = [
     {"id": "KIC6106415",  "teff": 5990, "teff_err": 60.0, "logg": 4.31, "vmic": 1.15, "vsini": 3.66, "vsini_err": 0.14, "vmac": 4.14, "feh": 0.0},
     {"id": "KIC1435467",  "teff": 6264, "teff_err": 60.0, "logg": 4.09, "vmic": 1.45, "vsini": 10.58, "vsini_err": 0.70, "vmac": 5.61, "feh": 0.0},
 ]
+
+
+def vmic_bruntt2012(teff_k: float, logg_dex: float) -> float:
+    """
+    Microturbulence (km/s) from Bruntt et al. (2012, MNRAS 423, 122), equation (2).
+
+    Valid for roughly 5300--6900 K on the main sequence and cooler subgiants in their
+    Fig. 3; extrapolation is unvalidated.
+    """
+    dt = float(teff_k) - 5700.0
+    return (
+        1.095
+        + 5.44e-4 * dt
+        + 2.56e-7 * dt * dt
+        - 0.378 * (float(logg_dex) - 4.0)
+    )

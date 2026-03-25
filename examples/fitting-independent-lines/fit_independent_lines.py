@@ -1,26 +1,33 @@
 """
 Per-line KPF fits: Doyle Fe I windows, quadratic multiplicative continuum, Fisher corners.
 
-Microturbulence vmic is fixed to the Doyle et al. (2014) Table 3 values in
-`doyle_tables.STARS` (same targets as the Doyle replication / compare-linelists).
+Microturbulence vmic is fixed using Bruntt et al. (2012, MNRAS 423, 122) equation (2)
+as a function of literature Teff and log g (same prescription for every star).
 
 Each Fe segment is fit separately with free parameters:
   feh, vsini, vmac, dw, c0, c1, c2
 (vsini and vmac are bounded and plotted on [-6, 6] km/s; see VSINI_VMAC_LIM_KMS.)
+Initial guess: [Fe/H] and v sin i start at literature + small offsets (INIT_DFEH_DEX,
+INIT_DVSINI_KMS); dw, c0, c1, c2 use INIT_* constants (small continuum).
 
-Continuum: q(λ) = c0 + c1*(λ - λ0) + c2*(λ - λ0)^2 with λ0 the vacuum line center;
+Continuum: q(λ) = (1 + c0) + c1*(λ - λ0) + c2*(λ - λ0)^2 with λ0 the vacuum line center;
+  c0 is the fractional offset of the multiplicative factor at line center (bounded ±0.1);
   model flux = q * f_synth(interpolated at λ - dw).
 
 Run from this directory:
     PYTHON_JULIACALL_HANDLE_SIGNALS=yes conda run --no-capture-output -n spindoctor \\
         python -u fit_independent_lines.py --stars KIC7970740
 
-Gaussian prior on v sin i (Doyle et al. 2014 Table 3: central value and vsini_err):
-    ... fit_independent_lines.py --vsini-prior doyle --stars KIC7970740
+Fit a subset of Doyle line indices only (e.g. one segment for testing):
+    ... fit_independent_lines.py --stars KIC6933899 --line-indices 6
 
-    MAP objective: χ²_data + (v sin i − μ)²/(2σ²) with μ, σ from Doyle Table 3 (same as
-    −log of a Gaussian prior); Fisher uses JᵀWJ + diag(1/σ²) on v sin i.
-    Outputs use suffix ``_doyle_prior`` on npz/png/corner filenames so uniform fits are preserved.
+Gaussian prior on v sin i from literature (``lit_vsini``, ``lit_vsini_err`` in velocimeter
+``sample.csv``, merged into ``STAR_PARAMS``):
+    ... fit_independent_lines.py --vsini-prior lit --stars KIC7970740
+
+    MAP objective: χ²_data + (v sin i − μ)²/(2σ²) with μ, σ from literature; Fisher uses
+    JᵀWJ + diag(1/σ²) on v sin i.
+    Outputs use suffix ``_lit_prior`` on npz/png/corner filenames so uniform fits are preserved.
 """
 
 import os
@@ -47,7 +54,7 @@ from scipy.interpolate import CubicSpline
 from scipy.optimize import minimize
 from scipy.stats import chi2, norm
 
-from doyle_tables import DOYLE_LINES, STARS
+from doyle_tables import DOYLE_LINES, STARS, vmic_bruntt2012
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -56,7 +63,7 @@ PARAM_NAMES = ["teff", "logg", "feh", "vmic", "vsini", "vmac"]
 PARAM_INDEX = {name: i for i, name in enumerate(PARAM_NAMES)}
 
 FE_LINE_INDICES = [6, 10, 11, 18]
-# vmic fixed to Doyle Table 3 (STARS); not in FREE_PARAMS
+# vmic fixed via Bruntt et al. (2012) eq. (2); not in FREE_PARAMS
 FREE_PARAMS = ["feh", "vsini", "vmac", "dw", "c0", "c1", "c2"]
 R_KPF = 92_000
 HALF_WIDTH = 0.5
@@ -70,22 +77,40 @@ PARAM_BOUNDS = {
     "vsini": VSINI_VMAC_LIM_KMS,
     "vmac": VSINI_VMAC_LIM_KMS,
     "dw": (-0.04, 0.04),
-    "c0": (0.75, 1.25),
+    "c0": (-0.1, 0.1),
     "c1": (-5.0, 5.0),
     "c2": (-80.0, 80.0),
 }
+
+# L-BFGS-B initial guess: small offset from literature [Fe/H] and v sin i; small continuum.
+INIT_DFEH_DEX = 0.01
+INIT_DVSINI_KMS = 0.1
+INIT_DW = 0.001
+INIT_C0 = 0.001
+INIT_C1 = 1e-3
+INIT_C2 = 1e-4
 
 STAR_PARAMS = {s["id"]: s for s in STARS}
 STAR_PARAMS["KIC8006161"] = {
     "id": "KIC8006161",
     "teff": 5488,
     "logg": 4.50,
-    "vmic": 0.90,
     "vsini": 0.5,
     "vsini_err": 0.5,
+    "lit_vsini": 0.5,
+    "lit_vsini_err": 0.5,
     "vmac": 2.0,
     "feh": 0.34,
 }
+
+
+def _apply_bruntt_vmic_star_params():
+    """Set ``vmic`` from Bruntt et al. (2012) eq. (2) for every entry in ``STAR_PARAMS``."""
+    for row in STAR_PARAMS.values():
+        row["vmic"] = vmic_bruntt2012(float(row["teff"]), float(row["logg"]))
+
+
+_apply_bruntt_vmic_star_params()
 
 KPF_DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "doyle-kpf", "output")
 OUTPUT_DIR = os.path.join(os.path.dirname(__file__), "output")
@@ -123,12 +148,13 @@ def make_p_full(theta, free_params, fixed_p):
 
 
 def continuum_q(dx, c0, c1, c2):
-    return c0 + c1 * dx + c2 * dx**2
+    """Multiplicative continuum; c0 is offset from unity at dx=0 (see module docstring)."""
+    return (1.0 + c0) + c1 * dx + c2 * dx**2
 
 
 def get_c_from_theta(theta, free_params):
     d = dict(zip(free_params, theta))
-    return d.get("c0", 1.0), d.get("c1", 0.0), d.get("c2", 0.0)
+    return d.get("c0", 0.0), d.get("c1", 0.0), d.get("c2", 0.0)
 
 
 def get_dw_from_theta(theta, free_params):
@@ -167,11 +193,11 @@ def pair_correlation(Cov, free_params, a, b):
     return Cov[ia, ib] / (sa * sb)
 
 
-def _doyle_vsini_prior(starname):
-    """Gaussian N(μ, σ²) from Doyle Table 3 (vsini, vsini_err)."""
+def _lit_vsini_prior(starname):
+    """Gaussian N(μ, σ²) from literature v sin i (lit_vsini, lit_vsini_err)."""
     s = STAR_PARAMS[starname]
-    mu = float(s["vsini"])
-    sigma = float(s.get("vsini_err", 0.1))
+    mu = float(s.get("lit_vsini", s["vsini"]))
+    sigma = float(s.get("lit_vsini_err", s.get("vsini_err", 0.2)))
     sigma = max(sigma, 1e-6)
     return {"mu": mu, "sigma": sigma}
 
@@ -181,7 +207,7 @@ def fit_one_line(starname, li, file_tag="", vsini_prior=None):
 
     vsini_prior: None (uniform within bounds) or dict with mu, sigma (km/s) for MAP:
       minimize χ²_data + (v−μ)²/(2σ²)  (i.e. −log N(μ, σ²) up to a constant).
-    file_tag: suffix for output filenames (e.g. '_doyle_prior').
+    file_tag: suffix for output filenames (e.g. '_lit_prior').
     """
     star = STAR_PARAMS[starname]
     datafile = os.path.join(KPF_DATA_DIR, f"{starname}_kpf.npz")
@@ -225,16 +251,38 @@ def fit_one_line(starname, li, file_tag="", vsini_prior=None):
     dof = n_pix - n_free
     ftol = 0.001 / max(dof, 1)
 
-    theta0 = np.array(
-        [
-            fixed_p[PARAM_INDEX[name]] if name in PARAM_INDEX else 0.0
-            for name in free_params
-        ]
+    theta0 = np.zeros(n_free)
+    feh_lit = float(star["feh"])
+    vsini_lit = (
+        float(vsini_prior["mu"])
+        if vsini_prior is not None
+        else float(star["vsini"])
     )
-    theta0[free_params.index("c0")] = 1.0
-    theta0[free_params.index("c1")] = 0.0
-    theta0[free_params.index("c2")] = 0.0
-    theta0[free_params.index("dw")] = 0.0
+    theta0[free_params.index("feh")] = float(
+        np.clip(
+            feh_lit + INIT_DFEH_DEX,
+            PARAM_BOUNDS["feh"][0],
+            PARAM_BOUNDS["feh"][1],
+        )
+    )
+    theta0[free_params.index("vsini")] = float(
+        np.clip(
+            vsini_lit + INIT_DVSINI_KMS,
+            PARAM_BOUNDS["vsini"][0],
+            PARAM_BOUNDS["vsini"][1],
+        )
+    )
+    theta0[free_params.index("vmac")] = float(
+        np.clip(
+            float(star["vmac"]),
+            PARAM_BOUNDS["vmac"][0],
+            PARAM_BOUNDS["vmac"][1],
+        )
+    )
+    theta0[free_params.index("dw")] = INIT_DW
+    theta0[free_params.index("c0")] = INIT_C0
+    theta0[free_params.index("c1")] = INIT_C1
+    theta0[free_params.index("c2")] = INIT_C2
 
     bounds = [PARAM_BOUNDS[name] for name in free_params]
 
@@ -316,12 +364,12 @@ def fit_one_line(starname, li, file_tag="", vsini_prior=None):
         f"n_pix={n_pix} dof={dof}"
     )
     print(
-        f"  vmic fixed (Doyle Table 3): {float(star['vmic']):.3f} km/s"
+        f"  vmic fixed (Bruntt+2012 eq. 2): {float(star['vmic']):.3f} km/s"
     )
     if vsini_prior is not None:
         print(
             f"  v sin i prior: N({vsini_prior['mu']:.3f}, {vsini_prior['sigma']:.3f}²) km/s "
-            "(Doyle Table 3)"
+            "(literature lit_vsini)"
         )
     print(f"  Initial: {dict(zip(free_params, theta0))}")
 
@@ -396,6 +444,7 @@ def fit_one_line(starname, li, file_tag="", vsini_prior=None):
         li,
         wd,
         fd,
+        fe,
         p_best_full,
         theta_best,
         free_params,
@@ -429,6 +478,7 @@ def plot_line_spectrum(
     li,
     wd,
     fd,
+    fe,
     p_full,
     theta_best,
     free_params,
@@ -455,7 +505,14 @@ def plot_line_spectrum(
     stage_colors = ["#2ca02c", "#1f77b4", "#ff7f0e", "#d62728"]
     stage_lw = [0.6, 0.6, 0.6, 0.8]
 
-    fig, ax = plt.subplots(figsize=(5, 3.5))
+    fig, (ax, ax_res) = plt.subplots(
+        2,
+        1,
+        figsize=(5.2, 4.6),
+        height_ratios=[3.1, 1.0],
+        sharex=True,
+        gridspec_kw={"hspace": 0.08},
+    )
     ax.plot(wd, fd, "k-", lw=0.5, label="KPF data")
 
     for flux_jl, label, color, lw in zip(
@@ -469,8 +526,16 @@ def plot_line_spectrum(
     flux_s4 = np.atleast_1d(np.asarray(stages_jl[4], dtype=float)).ravel()
     model_final = q * CubicSpline(wav_korg, flux_s4)(wd_interp)
     resid = fd - model_final
-    ax.plot(wd, resid + 0.1, "b-", lw=0.3, alpha=0.5)
-    ax.axhline(0.1, color="b", ls=":", lw=0.3, alpha=0.3)
+
+    ax.plot(
+        wd,
+        q,
+        color="#9467bd",
+        ls="--",
+        lw=1.05,
+        alpha=0.9,
+        label=r"continuum $q(\lambda)$",
+    )
 
     line_wav_air = DOYLE_LINES[li][0]
     species = DOYLE_LINES[li][1]
@@ -482,7 +547,32 @@ def plot_line_spectrum(
     )
     ax.set_ylim(-0.05, 1.15)
     ax.tick_params(labelsize=7)
-    ax.legend(fontsize=6, loc="lower left")
+    ax.set_ylabel("flux (norm.)", fontsize=8)
+
+    ax.legend(
+        fontsize=6,
+        loc="center left",
+        bbox_to_anchor=(1.02, 0.5),
+        framealpha=0.92,
+    )
+
+    ax_res.axhline(0.0, color="0.4", lw=0.4, ls="-", alpha=0.8)
+    ax_res.fill_between(
+        wd,
+        -fe,
+        fe,
+        color="0.75",
+        alpha=0.35,
+        linewidth=0,
+        label=r"$\pm 1\sigma$ flux unc.",
+    )
+    ax_res.plot(wd, resid, "k-", lw=0.45, label="residual")
+    ymax = float(np.nanmax(np.abs(resid) + fe))
+    ymax = max(ymax * 1.15, np.nanmedian(fe) * 4.0)
+    ax_res.set_ylim(-ymax, ymax)
+    ax_res.set_ylabel("residual", fontsize=8)
+    ax_res.tick_params(labelsize=7)
+    ax_res.set_xlabel(r"wavelength (vacuum Å)", fontsize=8)
 
     teff = p_full[0]
     feh = p_full[2]
@@ -492,15 +582,16 @@ def plot_line_spectrum(
     prior_note = ""
     if vsini_prior is not None:
         prior_note = (
-            f"  MAP prior v sin i: N({vsini_prior['mu']:.2f},{vsini_prior['sigma']:.2f})"
+            f"  MAP lit. v sin i: N({vsini_prior['mu']:.2f},{vsini_prior['sigma']:.2f})"
         )
     fig.suptitle(
         f"{starname} line {li}  Teff={teff:.0f} [Fe/H]={feh:.2f} "
         f"vmic={vmic:.2f} vsini={vsini:.2f} vmac={vmac:.2f} km/s  "
         f"chi2r(data)={chi2_red:.2f}{prior_note}",
         fontsize=9,
+        y=0.98,
     )
-    fig.tight_layout()
+    fig.subplots_adjust(left=0.1, right=0.78, top=0.91, bottom=0.12, hspace=0.14)
     png = os.path.join(OUTPUT_DIR, f"fit_{starname}_line{li}{file_tag}.png")
     fig.savefig(png, dpi=150, bbox_inches="tight")
     plt.close(fig)
@@ -638,7 +729,7 @@ def plot_corner_all_params(starname, results, file_tag=""):
     if prior is not None:
         prior_line = (
             f"Gaussian prior on $v\\sin i$: "
-            f"$\\mathcal{{N}}({prior['mu']:.2f}, {prior['sigma']:.2f}^2)$ km/s (Doyle Table 3); "
+            f"$\\mathcal{{N}}({prior['mu']:.2f}, {prior['sigma']:.2f}^2)$ km/s (lit. $v\\sin i$); "
         )
     legend_handles = [
         Line2D([0], [0], color=c, lw=2, label=f"{DOYLE_LINES[r['line_index']][0]:.0f} Å")
@@ -654,7 +745,7 @@ def plot_corner_all_params(starname, results, file_tag=""):
     fig.suptitle(
         f"{starname}  Fisher/Gaussian corners (four segments overlaid); "
         f"{prior_line}"
-        f"vmic = {vmic:.2f} km/s fixed (Doyle Table 3)\n"
+        f"vmic = {vmic:.2f} km/s fixed (Bruntt+2012 eq. 2)\n"
         r"2D: 68% (solid) / 95% (dashed); diagonal: marginal PDFs",
         fontsize=12,
         y=1.01,
@@ -732,10 +823,10 @@ def plot_overlay_vsini_vmac(starname, results, file_tag=""):
     prior_sub = ""
     if prior is not None:
         prior_sub = (
-            f"$v\\sin i$ prior $\\mathcal{{N}}({prior['mu']:.2f},{prior['sigma']:.2f})$ km/s; "
+            f"$v\\sin i$ prior $\\mathcal{{N}}({prior['mu']:.2f},{prior['sigma']:.2f})$ km/s (lit.); "
         )
     ax.set_title(
-        f"{starname}  ({prior_sub}vmic = {vmic:.2f} km/s fixed, Doyle Table 3)\n"
+        f"{starname}  ({prior_sub}vmic = {vmic:.2f} km/s fixed, Bruntt+2012 eq. 2)\n"
         r"Fisher marginals: 68% (solid) and 95% (dashed) contours"
     )
     ax.legend(loc="best", fontsize=9)
@@ -755,7 +846,7 @@ def print_summary_table(starname, results):
     prior = results[0].get("vsini_prior") if results else None
     if prior is not None:
         print(
-            f"  v sin i prior: N({prior['mu']:.3f}, {prior['sigma']:.3f}²) km/s (Doyle Table 3); "
+            f"  v sin i prior: N({prior['mu']:.3f}, {prior['sigma']:.3f}²) km/s (literature lit_vsini); "
             "chi2r = data-only reduced χ²"
         )
     print("=" * 100)
@@ -764,7 +855,7 @@ def print_summary_table(starname, results):
         f"{'li':>4} {'lam':>8} {'feh':>7} {'vmic':>6} {'vsini':>6} {'vmac':>6} "
         f"{'chi2r':>7} {'dw':>8} {'rho_vs_vm':>9}"
     )
-    print(f"  vmic fixed (Doyle T3): {vmic_fix:.3f} km/s")
+    print(f"  vmic fixed (Bruntt+2012 eq. 2): {vmic_fix:.3f} km/s")
     print(hdr)
     print("-" * len(hdr))
     for res in results:
@@ -781,9 +872,10 @@ def print_summary_table(starname, results):
     print("=" * 100 + "\n")
 
 
-def run_star(starname, file_tag="", vsini_prior=None):
+def run_star(starname, file_tag="", vsini_prior=None, line_indices=None):
+    indices = line_indices if line_indices is not None else FE_LINE_INDICES
     results = []
-    for li in FE_LINE_INDICES:
+    for li in indices:
         results.append(
             fit_one_line(starname, li, file_tag=file_tag, vsini_prior=vsini_prior)
         )
@@ -813,12 +905,23 @@ def main():
     )
     parser.add_argument(
         "--vsini-prior",
-        choices=["none", "doyle"],
+        choices=["none", "lit"],
         default="none",
         help=(
-            "none: least-squares in bounds. doyle: MAP with Gaussian prior on v sin i "
-            "using Doyle et al. (2014) Table 3 (vsini, vsini_err). "
-            "Outputs get filename suffix _doyle_prior."
+            "none: least-squares in bounds. lit: MAP with Gaussian prior on v sin i "
+            "using lit_vsini and lit_vsini_err (sample.csv / STAR_PARAMS). "
+            "Outputs get filename suffix _lit_prior."
+        ),
+    )
+    parser.add_argument(
+        "--line-indices",
+        type=int,
+        nargs="*",
+        default=None,
+        metavar="LI",
+        help=(
+            "Doyle line indices (0-based) to fit; default: all Fe lines "
+            f"{FE_LINE_INDICES}. Example: --line-indices 6"
         ),
     )
     args = parser.parse_args()
@@ -832,6 +935,8 @@ def main():
 
     for _sid, _p in load_star_params_map_from_sample(subset="astero").items():
         STAR_PARAMS.setdefault(_sid, _p)
+
+    _apply_bruntt_vmic_star_params()
 
     if args.stars_from_doyle_kpf and args.stars_from_kpf_sample is not None:
         parser.error("use either --stars-from-doyle-kpf or --stars-from-kpf-sample, not both")
@@ -859,14 +964,27 @@ def main():
         print(f"\n########## {sid} ##########")
         vsini_prior = None
         file_tag = ""
-        if args.vsini_prior == "doyle":
-            vsini_prior = _doyle_vsini_prior(sid)
-            file_tag = "_doyle_prior"
+        if args.vsini_prior == "lit":
+            vsini_prior = _lit_vsini_prior(sid)
+            file_tag = "_lit_prior"
             print(
-                f"Mode: MAP with Doyle Table 3 prior on v sin i: "
+                f"Mode: MAP with literature v sin i prior (lit_vsini): "
                 f"mu={vsini_prior['mu']:.3f} sigma={vsini_prior['sigma']:.3f} km/s"
             )
-        run_star(sid, file_tag=file_tag, vsini_prior=vsini_prior)
+        bad = [
+            li
+            for li in (args.line_indices or [])
+            if li < 0 or li >= len(DOYLE_LINES)
+        ]
+        if bad:
+            parser.error(f"--line-indices out of range [0, {len(DOYLE_LINES)-1}]: {bad}")
+        line_indices = args.line_indices if args.line_indices else None
+        run_star(
+            sid,
+            file_tag=file_tag,
+            vsini_prior=vsini_prior,
+            line_indices=line_indices,
+        )
 
 
 if __name__ == "__main__":

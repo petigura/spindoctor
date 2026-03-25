@@ -21,6 +21,13 @@ import os
 from pathlib import Path
 from typing import Any, Optional
 
+import sys
+
+_FIL_LINES = Path(__file__).resolve().parent.parent / "fitting-independent-lines"
+if str(_FIL_LINES) not in sys.path:
+    sys.path.insert(0, str(_FIL_LINES))
+from doyle_tables import vmic_bruntt2012  # noqa: E402
+
 _DEFAULT_L1 = "/Users/petigura/code/velocimeter/data/L1"
 _DEFAULT_L2 = "/Users/petigura/code/velocimeter/data/L2"
 _DEFAULT_SAMPLE_CSV = "/Users/petigura/code/velocimeter/data/sample.csv"
@@ -115,7 +122,8 @@ def build_star_params_from_sample_row(row: dict[str, Any]) -> dict[str, Any]:
     Map one velocimeter ``sample.csv`` row to the ``STAR_PARAMS`` dict shape used in
     ``fitting-independent-lines`` (teff, logg, vmic, vsini, vsini_err, vmac, feh).
 
-    ``vmic`` is not in the CSV; we use 1.0 km/s. ``vsini`` / ``vsini_err`` follow
+    ``vmic`` is not in the CSV; we set it from Bruntt et al. (2012) eq. (2) using
+    ``lit_teff`` and the adopted ``log g``. ``vsini`` / ``vsini_err`` follow
     ``use_vsini`` (``doyle_vsini`` vs ``lit_vsini``) and ``e_use_vsini_*`` column indirection.
     """
     sid = (row.get("starname") or "").strip()
@@ -169,19 +177,39 @@ def build_star_params_from_sample_row(row: dict[str, Any]) -> dict[str, Any]:
     if err is None or err <= 0:
         err = 0.2
 
+    # Literature v sin i (for MAP prior): always from lit_vsini / e_lit_vsini_* in sample.csv
+    lit_vs = _float_cell(row, "lit_vsini")
+    le_up = _float_cell(row, "e_lit_vsini_up")
+    le_dn = _float_cell(row, "e_lit_vsini_dn")
+    if le_up is not None and le_dn is not None and le_up > 0 and le_dn > 0:
+        lit_vsini_err = 0.5 * (le_up + le_dn)
+    elif le_up is not None and le_up > 0:
+        lit_vsini_err = float(le_up)
+    elif le_dn is not None and le_dn > 0:
+        lit_vsini_err = float(le_dn)
+    else:
+        lit_vsini_err = 0.2
+    if lit_vs is None:
+        lit_vs = float(vs)
+
     numax_v = _float_cell(row, "compt_numax")
     numax_err_v = _float_cell(row, "e_compt_numax")
+
+    teff_for_vmic = float(teff_v) if teff_v is not None else float(teff_i)
+    vmic_val = vmic_bruntt2012(teff_for_vmic, float(logg_v))
 
     out: dict[str, Any] = {
         "id": sid,
         "teff": teff_i,
         "teff_err": float(teff_err),
         "logg": float(logg_v),
-        "vmic": 1.0,
+        "vmic": float(vmic_val),
         "vsini": float(vs),
         "vsini_err": float(err),
         "vmac": float(vmac_v),
         "feh": float(feh_v),
+        "lit_vsini": float(lit_vs),
+        "lit_vsini_err": float(lit_vsini_err),
     }
     if numax_v is not None:
         out["numax"] = float(numax_v)

@@ -1,13 +1,21 @@
 """
-Plot MAP macroturbulence (vmac) vs Teff and vs ν_max from prior-constrained fits (--vsini-prior doyle).
+Plot MAP macroturbulence (vmac) vs Teff and vs ν_max from prior-constrained fits (--vsini-prior lit).
 
-Shows every independent segment (Fe line indices 6, 10, 11, 18) with distinct colors/markers,
-Fisher y-error on vmac, and literature x-errors. Teff errors: Doyle Table 3 use Bruntt et al.\
-(2012) ±60 K; sample.csv uses ``e_lit_teff`` or asymmetric columns. ν_max from sample.csv
-``compt_numax`` / ``e_compt_numax``.
+For each star with fits on Fe line indices 6, 10, 11, and 18, plots **one point**: the
+**inverse-variance weighted mean** of the four line-wise MAP vmac values (weights ``1/σ²`` from
+Fisher ``sigmas``). **Literature** abscissae come from velocimeter ``sample.csv`` (``lit_teff``,
+``e_lit_teff`` / asymmetric columns; ``compt_numax`` / ``e_compt_numax``).
+
+A small exclude list (``EXCLUDE_FROM_VMAC_PLOTS``) drops additional targets. By default, only
+stars with median spectrum S/N ``> 60`` are kept (``snr_median_all`` from ``*_kpf.npz``; same
+definition as ``snr_kpf_spectra.py``). Use ``--min-median-snr 0`` to turn that off.
 
 The Teff panel uses an inverted x-axis (hot stars left). The ν_max panel uses increasing ν_max
 to the right.
+
+Also writes ``*_by_feh.png``, ``*_by_logg.png``, and ``*_by_vsini.png`` next to the default Teff
+and ν_max outputs, with points color-coded by literature ``[Fe/H]``, ``log g``, and ``v\sin i``
+(same ``sample.csv`` / Doyle table merge as the fits).
 
 Run from this directory:
     conda run --no-capture-output -n spindoctor python plot_vmac_vs_teff.py
@@ -26,31 +34,41 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.colors import Normalize, TwoSlopeNorm
 import numpy as np
 
 _THIS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_THIS, "..", "doyle-kpf"))
 
 from doyle_kpf_discover import load_star_params_map_from_sample
-from doyle_tables import DOYLE_LINES, STARS
+from doyle_tables import STARS, vmic_bruntt2012
+
+from snr_kpf_spectra import snr_from_npz
 
 FE_LINE_INDICES = [6, 10, 11, 18]
-LINE_STYLE = {
-    6: {"color": "#1b9e77", "marker": "o"},
-    10: {"color": "#d95f02", "marker": "^"},
-    11: {"color": "#7570b3", "marker": "s"},
-    18: {"color": "#e7298a", "marker": "D"},
-}
 
 OUTPUT_DIR = os.path.join(_THIS, "output")
+KPF_DATA_DIR = os.path.join(_THIS, "..", "doyle-kpf", "output")
+
+# Stars omitted from summary vmac plots (e.g. low S/N)
+EXCLUDE_FROM_VMAC_PLOTS = frozenset({"KIC8760414", "KIC9025370"})
 
 
-def _line_legend_label(li: int) -> str:
-    w, spec, _, _ = DOYLE_LINES[li]
-    return rf"line {li} ({w:.2f} {spec})"
+def _median_snr_by_star(kpf_dir: str) -> dict[str, float]:
+    """``star_id`` -> ``snr_median_all`` from each ``*_kpf.npz`` (see ``snr_kpf_spectra``)."""
+    out: dict[str, float] = {}
+    for path in glob.glob(os.path.join(kpf_dir, "KIC*_kpf.npz")):
+        base = os.path.basename(path)
+        m = re.match(r"(KIC\d+)_kpf\.npz", base)
+        if not m:
+            continue
+        z = np.load(path)
+        out[m.group(1)] = float(snr_from_npz(z)["snr_median_all"])
+    return out
 
 
 def _star_params():
+    """Doyle Table 3 defaults, then velocimeter literature (sample.csv) wins for every KIC in smp."""
     smp = load_star_params_map_from_sample(subset="astero")
     sp = {s["id"]: dict(s) for s in STARS}
     sp["KIC8006161"] = {
@@ -58,7 +76,6 @@ def _star_params():
         "teff": 5488,
         "teff_err": float(smp.get("KIC8006161", {}).get("teff_err", 60.0)),
         "logg": 4.50,
-        "vmic": 0.90,
         "vsini": 0.5,
         "vsini_err": 0.5,
         "vmac": 2.0,
@@ -67,14 +84,16 @@ def _star_params():
     for sid, p in smp.items():
         if sid not in sp:
             sp[sid] = dict(p)
-        else:
-            sp[sid].setdefault("teff_err", p.get("teff_err", 60.0))
-            if "numax" in p and p["numax"] is not None:
-                sp[sid]["numax"] = float(p["numax"])
-            if "numax_err" in p and p["numax_err"] is not None:
-                sp[sid]["numax_err"] = float(p["numax_err"])
+            continue
+        for k, v in p.items():
+            if k == "id" or v is None:
+                continue
+            sp[sid][k] = v
     for sid in sp:
         sp[sid].setdefault("teff_err", 60.0)
+    for sid in sp:
+        row = sp[sid]
+        row["vmic"] = vmic_bruntt2012(float(row["teff"]), float(row["logg"]))
     return sp
 
 
@@ -98,13 +117,26 @@ def _x_from_row(
     return float(numax), xe
 
 
-def load_vmac_data(output_dir: str, file_tag: str = "_doyle_prior"):
+def load_vmac_data(
+    output_dir: str,
+    file_tag: str = "_lit_prior",
+    *,
+    min_median_snr: float | None = 60.0,
+    kpf_dir: str | None = None,
+) -> list[tuple]:
     """
-    segments / means tuples include numax, numax_err from stellar tables (sample.csv).
-    Tuple: (star, teff, teff_err, numax, numax_err, li, vmac, sigma_vmac)
-    Mean: (star, teff, teff_err, numax, numax_err, vmac_mean, vmac_se)
+    Returns one row per star with all four Fe lines fitted.
+
+    Tuple: ``(star, teff, teff_err, numax, numax_err, vmac_wmean, sigma_vmac_wmean, feh, logg, vsini)`` where
+    ``vmac_wmean`` is the inverse-variance weighted mean of the four line MAP vmac values and
+    ``sigma_vmac_wmean = (Σ_i 1/σ_i²)^(-1/2)``.
+
+    If ``min_median_snr`` is set and > 0, drop stars whose ``snr_median_all`` is not ``>`` that
+    value (computed from ``*_kpf.npz`` in ``kpf_dir``).
     """
     sp = _star_params()
+    kpf_root = kpf_dir if kpf_dir is not None else KPF_DATA_DIR
+    snr_map = _median_snr_by_star(kpf_root) if min_median_snr and min_median_snr > 0 else {}
     pattern = os.path.join(output_dir, f"fit_KIC*_line*{file_tag}.npz")
     files = glob.glob(pattern)
     by_star_li: dict[tuple[str, int], tuple[float, float]] = {}
@@ -114,6 +146,8 @@ def load_vmac_data(output_dir: str, file_tag: str = "_doyle_prior"):
         if not m or file_tag.replace(".npz", "") not in base.replace(".npz", ""):
             continue
         star, li_s = m.group(1), int(m.group(2))
+        if star in EXCLUDE_FROM_VMAC_PLOTS:
+            continue
         if li_s not in FE_LINE_INDICES:
             continue
         z = np.load(path, allow_pickle=True)
@@ -130,6 +164,10 @@ def load_vmac_data(output_dir: str, file_tag: str = "_doyle_prior"):
         if star not in sp:
             print(f"skip {star} line {li_s}: no stellar table row")
             continue
+        if snr_map:
+            snr = snr_map.get(star)
+            if snr is None or snr <= min_median_snr:
+                continue
         row = sp[star]
         teff = float(row["teff"])
         teff_err = float(row["teff_err"])
@@ -153,8 +191,9 @@ def load_vmac_data(output_dir: str, file_tag: str = "_doyle_prior"):
             continue
         vm = np.array([r[1] for r in rows])
         se = np.array([r[2] for r in rows])
-        vmac_mean = float(np.mean(vm))
-        vmac_se = float(np.sqrt(np.mean(se**2)))
+        inv_var = 1.0 / np.maximum(se**2, 1e-20)
+        vmac_wmean = float(np.sum(inv_var * vm) / np.sum(inv_var))
+        vmac_se = float(np.sqrt(1.0 / np.sum(inv_var)))
         row = sp[star]
         teff = float(row["teff"])
         teff_err = float(row["teff_err"])
@@ -164,13 +203,24 @@ def load_vmac_data(output_dir: str, file_tag: str = "_doyle_prior"):
             numax = float(numax)
         if numax_err is not None:
             numax_err = float(numax_err)
-        means.append((star, teff, teff_err, numax, numax_err, vmac_mean, vmac_se))
+        feh = float(row.get("feh", 0.0))
+        logg = float(row.get("logg", 4.0))
+        vsini = float(row.get("vsini", 0.0))
+        means.append(
+            (star, teff, teff_err, numax, numax_err, vmac_wmean, vmac_se, feh, logg, vsini)
+        )
 
-    return segments, means
+    if snr_map and min_median_snr and min_median_snr > 0:
+        n_stars = len(means)
+        print(
+            f"  S/N filter: median S/N > {min_median_snr:g} "
+            f"({n_stars} stars in plot, KPF dir {kpf_root})"
+        )
+
+    return means
 
 
 def plot_vmac_panel(
-    segments,
     means,
     *,
     mode: str,
@@ -178,142 +228,231 @@ def plot_vmac_panel(
     xlabel: str,
     title: str,
     skip_if_no_x: bool,
+    color_by: str | None = None,
 ):
-    fig, ax = plt.subplots(figsize=(8.5, 5.5), constrained_layout=True)
+    """One point per star: inverse-variance weighted mean of four line vmac fits.
 
-    for li in FE_LINE_INDICES:
-        st = LINE_STYLE[li]
-        xs, ys, xes, yes = [], [], [], []
-        for seg in segments:
-            if seg[5] != li:
-                continue
-            xv = _x_from_row(seg[1], seg[2], seg[3], seg[4], mode)
-            if xv is None:
-                if skip_if_no_x:
-                    continue
-                raise RuntimeError("unexpected: x unavailable")
-            x, xe = xv
-            xs.append(x)
-            ys.append(seg[6])
-            xes.append(xe)
-            yes.append(seg[7])
-        if not xs:
+    ``color_by``: ``None`` (monochrome), ``\"feh\"``, ``\"logg\"``, or ``\"vsini\"`` for scatter color scale.
+    """
+    fig, ax = plt.subplots(figsize=(9.0, 5.5), constrained_layout=True)
+
+    if not means:
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel(r"macroturbulence $v_\mathrm{mac}$ (km/s)")
+        ax.set_title(title)
+        return fig
+
+    key = {"teff": 1, "numax": 3}[mode]
+    means_sorted = sorted(
+        means, key=lambda t: (t[key] if t[key] is not None else -np.inf)
+    )
+    x_list, xe_list, vm_list, ym_list, lab = [], [], [], [], []
+    c_list: list[float] = []
+    for t in means_sorted:
+        xv = _x_from_row(t[1], t[2], t[3], t[4], mode)
+        if xv is None:
             continue
-        ax.errorbar(
-            xs,
-            ys,
-            xerr=xes,
-            yerr=yes,
-            fmt="none",
-            ecolor=st["color"],
-            elinewidth=1.0,
-            capsize=2.5,
-            alpha=0.9,
-            zorder=2,
-        )
-        ax.scatter(
-            xs,
-            ys,
-            s=36,
-            color=st["color"],
-            marker=st["marker"],
-            edgecolors="0.15",
-            linewidths=0.6,
-            zorder=3,
-            label=_line_legend_label(li),
-        )
+        x, xe = xv
+        x_list.append(x)
+        xe_list.append(xe)
+        vm_list.append(t[5])
+        ym_list.append(t[6])
+        lab.append(t[0])
+        if color_by == "feh" and len(t) >= 9:
+            c_list.append(float(t[7]))
+        elif color_by == "logg" and len(t) >= 9:
+            c_list.append(float(t[8]))
+        elif color_by == "vsini" and len(t) >= 10:
+            c_list.append(float(t[9]))
 
-    if means:
-        key = {"teff": 1, "numax": 3}[mode]
-        means_sorted = sorted(
-            means, key=lambda t: (t[key] if t[key] is not None else -np.inf)
+    if not x_list:
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel(r"macroturbulence $v_\mathrm{mac}$ (km/s)")
+        ax.set_title(title)
+        return fig
+
+    if color_by is None:
+        ax.errorbar(
+            x_list,
+            vm_list,
+            xerr=xe_list,
+            yerr=ym_list,
+            fmt="s",
+            capsize=3,
+            markersize=8,
+            color="0.15",
+            ecolor="0.35",
+            markerfacecolor="white",
+            markeredgecolor="0.15",
+            markeredgewidth=1.2,
+            zorder=4,
+            label="inv.-var. weighted mean (4 lines)",
         )
-        x_list, xe_list, vm_list, ym_list, lab = [], [], [], [], []
-        for t in means_sorted:
-            xv = _x_from_row(t[1], t[2], t[3], t[4], mode)
-            if xv is None:
-                continue
-            x, xe = xv
-            x_list.append(x)
-            xe_list.append(xe)
-            vm_list.append(t[5])
-            ym_list.append(t[6])
-            lab.append(t[0])
-        if x_list:
-            ax.errorbar(
-                x_list,
-                vm_list,
-                xerr=xe_list,
-                yerr=ym_list,
-                fmt="s",
-                capsize=3,
-                markersize=8,
-                color="0.15",
-                ecolor="0.35",
-                markerfacecolor="white",
-                markeredgecolor="0.15",
-                markeredgewidth=1.2,
-                zorder=4,
-                label=r"mean (4 lines)",
+        for i, s in enumerate(lab):
+            ax.annotate(
+                s.replace("KIC", ""),
+                (x_list[i], vm_list[i]),
+                textcoords="offset points",
+                xytext=(5, 5),
+                fontsize=7,
+                color="0.2",
+                zorder=5,
             )
-            for i, s in enumerate(lab):
-                ax.annotate(
-                    s.replace("KIC", ""),
-                    (x_list[i], vm_list[i]),
-                    textcoords="offset points",
-                    xytext=(5, 5),
-                    fontsize=7,
-                    color="0.2",
-                    zorder=5,
-                )
+        ax.legend(loc="best", fontsize=8, framealpha=0.92)
+    else:
+        if color_by == "feh":
+            cmap_name = "RdBu_r"
+            cbar_label = r"[Fe/H] (dex)"
+            c_arr = np.array(c_list, dtype=float)
+            cmin, cmax = float(np.min(c_arr)), float(np.max(c_arr))
+            if cmin < 0.0 < cmax:
+                norm: Normalize = TwoSlopeNorm(vmin=cmin, vcenter=0.0, vmax=cmax)
+            else:
+                norm = Normalize(vmin=cmin, vmax=cmax)
+        elif color_by == "logg":
+            cmap_name = "viridis"
+            cbar_label = r"$\log g$ (dex)"
+            c_arr = np.array(c_list, dtype=float)
+            norm = Normalize(vmin=float(np.min(c_arr)), vmax=float(np.max(c_arr)))
+        elif color_by == "vsini":
+            cmap_name = "plasma"
+            cbar_label = r"$v\sin i$ (km/s)"
+            c_arr = np.array(c_list, dtype=float)
+            cmin, cmax = float(np.min(c_arr)), float(np.max(c_arr))
+            if cmax <= cmin:
+                cmax = cmin + 1e-6
+            norm = Normalize(vmin=cmin, vmax=cmax)
+        else:
+            raise ValueError(
+                f"color_by must be None, 'feh', 'logg', or 'vsini', got {color_by!r}"
+            )
+
+        cmap = plt.colormaps[cmap_name]
+        for i in range(len(x_list)):
+            c = cmap(norm(c_arr[i]))
+            ax.errorbar(
+                [x_list[i]],
+                [vm_list[i]],
+                xerr=[xe_list[i]],
+                yerr=[ym_list[i]],
+                fmt="none",
+                ecolor=c,
+                elinewidth=1.0,
+                capsize=2.5,
+                alpha=0.75,
+                zorder=2,
+            )
+        sc = ax.scatter(
+            x_list,
+            vm_list,
+            c=c_arr,
+            cmap=cmap_name,
+            norm=norm,
+            s=52,
+            edgecolors="0.2",
+            linewidths=0.55,
+            zorder=4,
+        )
+        fig.colorbar(sc, ax=ax, label=cbar_label, shrink=0.82)
+        for i, s in enumerate(lab):
+            ax.annotate(
+                s.replace("KIC", ""),
+                (x_list[i], vm_list[i]),
+                textcoords="offset points",
+                xytext=(5, 5),
+                fontsize=7,
+                color="0.25",
+                zorder=5,
+            )
 
     ax.set_xlabel(xlabel)
     ax.set_ylabel(r"macroturbulence $v_\mathrm{mac}$ (km/s)")
     ax.set_title(title)
     ax.grid(True, alpha=0.35)
-    ax.legend(loc="best", fontsize=8, framealpha=0.92)
     if invert_x:
         ax.invert_xaxis()
     return fig
 
 
 def main():
-    p = argparse.ArgumentParser(description="Plot vmac vs Teff and vs numax from Doyle-prior fits")
+    p = argparse.ArgumentParser(description="Plot vmac vs Teff and vs numax from lit-vsini-prior fits")
     p.add_argument(
         "--output-teff",
         type=str,
-        default=os.path.join(OUTPUT_DIR, "vmac_vs_teff_doyle_prior.png"),
+        default=os.path.join(OUTPUT_DIR, "vmac_vs_teff_lit_prior.png"),
         help="Output PNG for Teff panel",
     )
     p.add_argument(
         "--output-numax",
         type=str,
-        default=os.path.join(OUTPUT_DIR, "vmac_vs_numax_doyle_prior.png"),
+        default=os.path.join(OUTPUT_DIR, "vmac_vs_numax_lit_prior.png"),
         help="Output PNG for nu_max panel",
     )
     p.add_argument(
         "--output-dir",
         type=str,
         default=OUTPUT_DIR,
-        help="Directory containing fit_*_line*_doyle_prior.npz",
+        help="Directory containing fit_*_line*_lit_prior.npz",
+    )
+    p.add_argument(
+        "--file-tag",
+        type=str,
+        default="_lit_prior",
+        help="Suffix on npz files (default _lit_prior)",
+    )
+    p.add_argument(
+        "--min-median-snr",
+        type=float,
+        default=60.0,
+        help=(
+            "Keep only stars with median S/N (flux/flux_err, full KPF stack) above this. "
+            "Use 0 to disable. Default: 60."
+        ),
+    )
+    p.add_argument(
+        "--kpf-dir",
+        type=str,
+        default=None,
+        help=f"Directory with *_kpf.npz for S/N (default: {KPF_DATA_DIR})",
     )
     args = p.parse_args()
 
-    segments, means = load_vmac_data(args.output_dir)
-    if not segments:
-        print("No fit_*_line*_doyle_prior.npz files found.")
+    min_snr = args.min_median_snr if args.min_median_snr > 0 else None
+    means = load_vmac_data(
+        args.output_dir,
+        file_tag=args.file_tag,
+        min_median_snr=min_snr,
+        kpf_dir=args.kpf_dir,
+    )
+    if not means:
+        print(f"No complete fit_*_line*{args.file_tag}.npz sets found.")
         raise SystemExit(1)
 
     os.makedirs(os.path.dirname(os.path.abspath(args.output_teff)) or ".", exist_ok=True)
     os.makedirs(os.path.dirname(os.path.abspath(args.output_numax)) or ".", exist_ok=True)
 
+    snr_note = (
+        f"\n(median S/N > {min_snr:g})"
+        if min_snr is not None
+        else ""
+    )
+    title_t = (
+        r"MAP $v_\mathrm{mac}$ vs $T_\mathrm{eff}$ (lit. $v\sin i$ prior): "
+        + "inv.-var. weighted mean of 4 lines"
+        + snr_note
+    )
+    title_n = (
+        r"MAP $v_\mathrm{mac}$ vs $\nu_{\max}$ (lit. $v\sin i$ prior): "
+        + "inv.-var. weighted mean of 4 lines"
+        + snr_note
+    )
+
     fig_t = plot_vmac_panel(
-        segments,
         means,
         mode="teff",
         invert_x=True,
         xlabel=r"$T_\mathrm{eff}$ (K) $\pm$ literature uncertainty",
-        title=r"MAP $v_\mathrm{mac}$ vs $T_\mathrm{eff}$ (vsini prior): each segment + star mean",
+        title=title_t,
         skip_if_no_x=False,
     )
     fig_t.savefig(args.output_teff, dpi=150)
@@ -321,21 +460,55 @@ def main():
     print(f"Saved {args.output_teff}")
 
     fig_n = plot_vmac_panel(
-        segments,
         means,
         mode="numax",
         invert_x=False,
         xlabel=r"$\nu_{\max}$ (μHz) $\pm$ literature uncertainty",
-        title=r"MAP $v_\mathrm{mac}$ vs $\nu_{\max}$ (vsini prior): each segment + star mean",
+        title=title_n,
         skip_if_no_x=True,
     )
     fig_n.savefig(args.output_numax, dpi=150)
     plt.close(fig_n)
     print(f"Saved {args.output_numax}  (stars without sample ν_max omitted from this panel)")
 
-    n_seg = len(segments)
+    teff_stem, teff_ext = os.path.splitext(args.output_teff)
+    numax_stem, numax_ext = os.path.splitext(args.output_numax)
+    if not teff_ext:
+        teff_ext = ".png"
+    if not numax_ext:
+        numax_ext = ".png"
+
+    for cb in ("feh", "logg", "vsini"):
+        fig_tc = plot_vmac_panel(
+            means,
+            mode="teff",
+            invert_x=True,
+            xlabel=r"$T_\mathrm{eff}$ (K) $\pm$ literature uncertainty",
+            title=title_t,
+            skip_if_no_x=False,
+            color_by=cb,
+        )
+        out_t = f"{teff_stem}_by_{cb}{teff_ext}"
+        fig_tc.savefig(out_t, dpi=150)
+        plt.close(fig_tc)
+        print(f"Saved {out_t}")
+
+        fig_nc = plot_vmac_panel(
+            means,
+            mode="numax",
+            invert_x=False,
+            xlabel=r"$\nu_{\max}$ (μHz) $\pm$ literature uncertainty",
+            title=title_n,
+            skip_if_no_x=True,
+            color_by=cb,
+        )
+        out_n = f"{numax_stem}_by_{cb}{numax_ext}"
+        fig_nc.savefig(out_n, dpi=150)
+        plt.close(fig_nc)
+        print(f"Saved {out_n}")
+
     n_mean = len(means)
-    print(f"  ({n_seg} segment fits, {n_mean} star means in tables)")
+    print(f"  ({n_mean} stars, inv.-var. weighted mean of 4 Fe lines)")
 
 
 if __name__ == "__main__":

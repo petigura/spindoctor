@@ -2,7 +2,7 @@
 # Run per-star fits in parallel (one conda/Julia process per star).
 # Usage (from this directory):
 #   ./run_parallel_doyle_sample.sh uniform   # least-squares only
-#   ./run_parallel_doyle_sample.sh doyle     # MAP + Doyle vsini prior (sample.csv)
+#   ./run_parallel_doyle_sample.sh lit       # MAP + literature v sin i prior (lit_vsini)
 #   ./run_parallel_doyle_sample.sh all       # both, sequentially
 #
 # Stars: ASTERO subsample KICs from velocimeter sample.csv (sample=ASTERO) that have KPF L1+L2 on disk
@@ -51,19 +51,19 @@ run_uniform() {
   echo "=== Uniform finished ===" $(date -Iseconds)
 }
 
-run_doyle() {
-  echo "=== Parallel Doyle v sin i prior (max ${MAX_PARALLEL} jobs) ===" $(date -Iseconds)
+run_lit_prior() {
+  echo "=== Parallel literature v sin i prior (max ${MAX_PARALLEL} jobs) ===" $(date -Iseconds)
   printf '%s\n' "${STARS[@]}" | xargs -P "${MAX_PARALLEL}" -I{} \
-    conda run --no-capture-output -n spindoctor python -u fit_independent_lines.py --vsini-prior doyle --stars {}
-  echo "=== Doyle prior finished ===" $(date -Iseconds)
+    conda run --no-capture-output -n spindoctor python -u fit_independent_lines.py --vsini-prior lit --stars {}
+  echo "=== lit prior finished ===" $(date -Iseconds)
 }
 
 case "${1:-all}" in
   uniform) run_uniform ;;
-  doyle) run_doyle ;;
-  all) run_uniform; run_doyle ;;
+  lit|doyle) run_lit_prior ;;  # doyle: backward compat alias
+  all) run_uniform; run_lit_prior ;;
   *)
-    echo "usage: $0 [uniform|doyle|all]"
+    echo "usage: $0 [uniform|lit|all]  (doyle accepted as alias for lit)"
     exit 1
     ;;
 esac
