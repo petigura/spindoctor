@@ -6,7 +6,7 @@ as a function of literature Teff and log g (same prescription for every star).
 
 Each Fe segment is fit separately with free parameters:
   feh, vsini, vmac, dw, c0, c1, c2
-(vsini and vmac are bounded and plotted on [-6, 6] km/s; see VSINI_VMAC_LIM_KMS.)
+(vsini and vmac are bounded and plotted on [0, 6] km/s; see VSINI_VMAC_LIM_KMS.)
 Initial guess: [Fe/H] and v sin i start at literature + small offsets (INIT_DFEH_DEX,
 INIT_DVSINI_KMS); dw, c0, c1, c2 use INIT_* constants.
 
@@ -69,8 +69,8 @@ R_KPF = 92_000
 HALF_WIDTH = 0.5
 LINELIST_NAME = "doyle"
 
-# vsini / vmac: same window for L-BFGS-B and plot axes (km/s)
-VSINI_VMAC_LIM_KMS = (-6.0, 6.0)
+# vsini / vmac: same window for L-BFGS-B and plot axes (km/s); non-negative
+VSINI_VMAC_LIM_KMS = (0.0, 6.0)
 
 PARAM_BOUNDS = {
     "feh": (-2.0, 0.5),

@@ -10,6 +10,9 @@ A small exclude list (``EXCLUDE_FROM_VMAC_PLOTS``) drops additional targets. By 
 stars with median spectrum S/N ``> 60`` are kept (``snr_median_all`` from ``*_kpf.npz``; same
 definition as ``snr_kpf_spectra.py``). Use ``--min-median-snr 0`` to turn that off.
 
+By default, stars whose **median** data-only ``chi2_red`` over all ``FE_LINE_INDICES`` is **> 4**
+are excluded (``--median-chi2-red-max``; use a negative value to disable).
+
 The Teff panel uses an inverted x-axis (hot stars left). The ν_max panel uses increasing ν_max
 to the right.
 
@@ -19,6 +22,10 @@ and ν_max outputs, with points color-coded by literature ``[Fe/H]``, ``log g``,
 
 Run from this directory:
     conda run --no-capture-output -n spindoctor python plot_vmac_vs_teff.py
+    conda run --no-capture-output -n spindoctor python plot_vmac_vs_teff.py --per-line-plots
+
+``--per-line-plots`` writes ``vmac_vs_*_highlight_line{li}.png`` (Teff and ``\\nu_{\\max}``) with one
+MAP ``v_{\\rm mac}`` per star from that Doyle line only, for each index in ``FE_LINE_INDICES``.
 """
 
 from __future__ import annotations
@@ -41,7 +48,7 @@ _THIS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_THIS, "..", "doyle-kpf"))
 
 from doyle_kpf_discover import load_star_params_map_from_sample
-from doyle_tables import STARS, vmic_bruntt2012
+from doyle_tables import DOYLE_LINES, STARS, vmic_bruntt2012
 
 from snr_kpf_spectra import snr_from_npz
 
@@ -52,6 +59,45 @@ KPF_DATA_DIR = os.path.join(_THIS, "..", "doyle-kpf", "output")
 
 # Stars omitted from summary vmac plots (e.g. low S/N)
 EXCLUDE_FROM_VMAC_PLOTS = frozenset({"KIC8760414", "KIC9025370"})
+
+
+def _stars_excluded_by_median_chi2_red(
+    output_dir: str,
+    file_tag: str,
+    line_indices: list[int],
+    max_median: float,
+) -> frozenset[str]:
+    """
+    Stars whose median data-only ``chi2_red`` over **all** ``line_indices`` (each line required)
+    is strictly greater than ``max_median``.
+    """
+    needed = set(line_indices)
+    by_star: dict[str, dict[int, float]] = {}
+    pattern = os.path.join(output_dir, f"fit_KIC*_line*{file_tag}.npz")
+    for path in glob.glob(pattern):
+        base = os.path.basename(path)
+        m = re.match(r"fit_(KIC\d+)_line(\d+)", base)
+        if not m or file_tag.replace(".npz", "") not in base.replace(".npz", ""):
+            continue
+        star, li_s = m.group(1), int(m.group(2))
+        if li_s not in needed:
+            continue
+        z = np.load(path, allow_pickle=True)
+        chi2r = (
+            float(z["chi2_red_data"])
+            if "chi2_red_data" in z.files
+            else float(z["chi2_red"])
+        )
+        by_star.setdefault(star, {})[li_s] = chi2r
+
+    bad: set[str] = set()
+    for star, li_map in by_star.items():
+        if set(li_map.keys()) != needed:
+            continue
+        vals = [li_map[li] for li in line_indices]
+        if float(np.median(vals)) > max_median:
+            bad.add(star)
+    return frozenset(bad)
 
 
 def _median_snr_by_star(kpf_dir: str) -> dict[str, float]:
@@ -123,6 +169,7 @@ def load_vmac_data(
     *,
     min_median_snr: float | None = 60.0,
     kpf_dir: str | None = None,
+    exclude_stars: frozenset | None = None,
 ) -> list[tuple]:
     """
     Returns one row per star with all four Fe lines fitted.
@@ -134,6 +181,7 @@ def load_vmac_data(
     If ``min_median_snr`` is set and > 0, drop stars whose ``snr_median_all`` is not ``>`` that
     value (computed from ``*_kpf.npz`` in ``kpf_dir``).
     """
+    excl = EXCLUDE_FROM_VMAC_PLOTS if exclude_stars is None else exclude_stars
     sp = _star_params()
     kpf_root = kpf_dir if kpf_dir is not None else KPF_DATA_DIR
     snr_map = _median_snr_by_star(kpf_root) if min_median_snr and min_median_snr > 0 else {}
@@ -146,7 +194,7 @@ def load_vmac_data(
         if not m or file_tag.replace(".npz", "") not in base.replace(".npz", ""):
             continue
         star, li_s = m.group(1), int(m.group(2))
-        if star in EXCLUDE_FROM_VMAC_PLOTS:
+        if star in excl:
             continue
         if li_s not in FE_LINE_INDICES:
             continue
@@ -220,6 +268,70 @@ def load_vmac_data(
     return means
 
 
+def load_vmac_data_single_line(
+    output_dir: str,
+    file_tag: str,
+    line_index: int,
+    *,
+    min_median_snr: float | None = 60.0,
+    kpf_dir: str | None = None,
+    exclude_stars: frozenset | None = None,
+) -> list[tuple]:
+    """
+    One row per star: MAP ``vmac`` from **only** ``line_index`` (single Doyle chunk), with Fisher σ.
+    Same tuple layout as ``load_vmac_data`` means rows: ``(..., vmac, sigma_vmac, feh, logg, vsini)``.
+    """
+    excl = EXCLUDE_FROM_VMAC_PLOTS if exclude_stars is None else exclude_stars
+    sp = _star_params()
+    kpf_root = kpf_dir if kpf_dir is not None else KPF_DATA_DIR
+    snr_map = _median_snr_by_star(kpf_root) if min_median_snr and min_median_snr > 0 else {}
+    pattern = os.path.join(output_dir, f"fit_KIC*_line*{file_tag}.npz")
+    files = glob.glob(pattern)
+    means: list[tuple] = []
+    for path in files:
+        base = os.path.basename(path)
+        m = re.match(r"fit_(KIC\d+)_line(\d+)", base)
+        if not m or file_tag.replace(".npz", "") not in base.replace(".npz", ""):
+            continue
+        star, li_s = m.group(1), int(m.group(2))
+        if li_s != line_index:
+            continue
+        if star in excl:
+            continue
+        z = np.load(path, allow_pickle=True)
+        free = list(z["free_params"])
+        if "vmac" not in free:
+            continue
+        iv = free.index("vmac")
+        vmac = float(z["theta_best"][iv])
+        sig = float(z["sigmas"][iv])
+        if star not in sp:
+            print(f"skip {star} line {li_s}: no stellar table row")
+            continue
+        if snr_map:
+            snr = snr_map.get(star)
+            if snr is None or snr <= min_median_snr:
+                continue
+        row = sp[star]
+        teff = float(row["teff"])
+        teff_err = float(row["teff_err"])
+        numax = row.get("numax")
+        numax_err = row.get("numax_err")
+        if numax is not None:
+            numax = float(numax)
+        if numax_err is not None:
+            numax_err = float(numax_err)
+        feh = float(row.get("feh", 0.0))
+        logg = float(row.get("logg", 4.0))
+        vsini = float(row.get("vsini", 0.0))
+        means.append(
+            (star, teff, teff_err, numax, numax_err, vmac, sig, feh, logg, vsini)
+        )
+
+    means.sort(key=lambda t: t[0])
+    return means
+
+
 def plot_vmac_panel(
     means,
     *,
@@ -229,6 +341,7 @@ def plot_vmac_panel(
     title: str,
     skip_if_no_x: bool,
     color_by: str | None = None,
+    legend_label: str | None = None,
 ):
     """One point per star: inverse-variance weighted mean of four line vmac fits.
 
@@ -286,7 +399,11 @@ def plot_vmac_panel(
             markeredgecolor="0.15",
             markeredgewidth=1.2,
             zorder=4,
-            label="inv.-var. weighted mean (4 lines)",
+            label=(
+                legend_label
+                if legend_label is not None
+                else f"inv.-var. weighted mean ({len(FE_LINE_INDICES)} lines)"
+            ),
         )
         for i, s in enumerate(lab):
             ax.annotate(
@@ -415,14 +532,62 @@ def main():
         default=None,
         help=f"Directory with *_kpf.npz for S/N (default: {KPF_DATA_DIR})",
     )
+    p.add_argument(
+        "--per-line-plots",
+        action="store_true",
+        help=(
+            "Write vmac_vs_*_highlight_line{li}.png for each line: one MAP v_mac per star from "
+            "that line only (Teff and nu_max panels)."
+        ),
+    )
+    p.add_argument(
+        "--line-indices",
+        type=int,
+        nargs="*",
+        default=None,
+        metavar="LI",
+        help=(
+            "Doyle line indices for --per-line-plots (default: all FE_LINE_INDICES in this script)."
+        ),
+    )
+    p.add_argument(
+        "--median-chi2-red-max",
+        type=float,
+        default=4.0,
+        help=(
+            "Exclude stars whose median data-only chi2_red over all FE_LINE_INDICES exceeds this "
+            "(requires an npz for every line). Default: 4. Use a negative value to disable."
+        ),
+    )
     args = p.parse_args()
 
     min_snr = args.min_median_snr if args.min_median_snr > 0 else None
+    chi2_exclude = frozenset()
+    if args.median_chi2_red_max >= 0:
+        chi2_exclude = _stars_excluded_by_median_chi2_red(
+            args.output_dir,
+            args.file_tag,
+            list(FE_LINE_INDICES),
+            args.median_chi2_red_max,
+        )
+        if chi2_exclude:
+            print(
+                "Excluding stars with median chi2_red > "
+                f"{args.median_chi2_red_max:g} over {len(FE_LINE_INDICES)} lines: "
+                f"{', '.join(sorted(chi2_exclude))}"
+            )
+    exclude_stars = EXCLUDE_FROM_VMAC_PLOTS | chi2_exclude
+
+    chi2_note = ""
+    if chi2_exclude:
+        chi2_note = f"\n(median $\\chi^2_\\mathrm{{red}}$ ≤ {args.median_chi2_red_max:g} over lines)"
+
     means = load_vmac_data(
         args.output_dir,
         file_tag=args.file_tag,
         min_median_snr=min_snr,
         kpf_dir=args.kpf_dir,
+        exclude_stars=exclude_stars,
     )
     if not means:
         print(f"No complete fit_*_line*{args.file_tag}.npz sets found.")
@@ -436,15 +601,18 @@ def main():
         if min_snr is not None
         else ""
     )
+    n_lines = len(FE_LINE_INDICES)
     title_t = (
         r"MAP $v_\mathrm{mac}$ vs $T_\mathrm{eff}$ (lit. $v\sin i$ prior): "
-        + "inv.-var. weighted mean of 4 lines"
+        + f"inv.-var. weighted mean of {n_lines} lines"
         + snr_note
+        + chi2_note
     )
     title_n = (
         r"MAP $v_\mathrm{mac}$ vs $\nu_{\max}$ (lit. $v\sin i$ prior): "
-        + "inv.-var. weighted mean of 4 lines"
+        + f"inv.-var. weighted mean of {n_lines} lines"
         + snr_note
+        + chi2_note
     )
 
     fig_t = plot_vmac_panel(
@@ -508,7 +676,72 @@ def main():
         print(f"Saved {out_n}")
 
     n_mean = len(means)
-    print(f"  ({n_mean} stars, inv.-var. weighted mean of 4 Fe lines)")
+    print(f"  ({n_mean} stars, inv.-var. weighted mean of {n_lines} lines)")
+
+    if args.per_line_plots:
+        line_loop = list(args.line_indices) if args.line_indices is not None else list(FE_LINE_INDICES)
+        teff_stem, teff_ext = os.path.splitext(args.output_teff)
+        numax_stem, numax_ext = os.path.splitext(args.output_numax)
+        if not teff_ext:
+            teff_ext = ".png"
+        if not numax_ext:
+            numax_ext = ".png"
+        for li in line_loop:
+            means_li = load_vmac_data_single_line(
+                args.output_dir,
+                file_tag=args.file_tag,
+                line_index=li,
+                min_median_snr=min_snr,
+                kpf_dir=args.kpf_dir,
+                exclude_stars=exclude_stars,
+            )
+            if not means_li:
+                print(f"  per-line plots: skip line {li} (no stars)")
+                continue
+            w_air = DOYLE_LINES[li][0] if 0 <= li < len(DOYLE_LINES) else float("nan")
+            sp_lab = DOYLE_LINES[li][1] if 0 <= li < len(DOYLE_LINES) else ""
+            line_desc = f"line {li} ({w_air:.1f} Å {sp_lab})" if np.isfinite(w_air) else f"line {li}"
+            leg = rf"MAP $v_\mathrm{{mac}}$ ({line_desc})"
+            title_tl = (
+                r"MAP $v_\mathrm{mac}$ vs $T_\mathrm{eff}$ (lit. $v\sin i$ prior): "
+                + line_desc
+                + snr_note
+                + chi2_note
+            )
+            title_nl = (
+                r"MAP $v_\mathrm{mac}$ vs $\nu_{\max}$ (lit. $v\sin i$ prior): "
+                + line_desc
+                + snr_note
+                + chi2_note
+            )
+            out_t = f"{teff_stem}_highlight_line{li}{teff_ext}"
+            out_n = f"{numax_stem}_highlight_line{li}{numax_ext}"
+            fig_tl = plot_vmac_panel(
+                means_li,
+                mode="teff",
+                invert_x=True,
+                xlabel=r"$T_\mathrm{eff}$ (K) $\pm$ literature uncertainty",
+                title=title_tl,
+                skip_if_no_x=False,
+                legend_label=leg,
+            )
+            fig_tl.savefig(out_t, dpi=150)
+            plt.close(fig_tl)
+            print(f"Saved {out_t}")
+
+            fig_nl = plot_vmac_panel(
+                means_li,
+                mode="numax",
+                invert_x=False,
+                xlabel=r"$\nu_{\max}$ (μHz) $\pm$ literature uncertainty",
+                title=title_nl,
+                skip_if_no_x=True,
+                legend_label=leg,
+            )
+            fig_nl.savefig(out_n, dpi=150)
+            plt.close(fig_nl)
+            print(f"Saved {out_n}  (stars without sample ν_max omitted from this panel)")
+            print(f"  ({len(means_li)} stars, single-line MAP vmac, line {li})")
 
 
 if __name__ == "__main__":
